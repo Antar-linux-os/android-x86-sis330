@@ -284,22 +284,73 @@ if [ -S "$OUT/serial.sock" ]; then
   sleep 6
   ser_send "dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'Display|refresh' | head -10"
   sleep 8
-  # The system file manager, so there is a frame of Android's own UI beyond the
-  # launcher. DocumentsUI is in this image as /priv-app/DocumentsUI; if the
-  # activity name is wrong the am output says so and the frame shows whatever
-  # was there before, which is why both attempts are logged.
+  # A tour of the places a person actually lands in, one frame each, named for
+  # what they are supposed to show. Every frame is kept even when the screen is
+  # wrong: a broken screen is a result, and a tidy set that hides it is not.
+  shot() {
+    mon "screendump $OUT/$1.ppm"
+    sleep 2
+    if [ -f "$OUT/$1.ppm" ]; then
+      convert "$OUT/$1.ppm" "$OUT/$1.png" 2>/dev/null || true
+      rm -f "$OUT/$1.ppm"
+      echo "captured $1.png"
+    else
+      echo "screendump failed for $1"
+    fi
+  }
+
+  # 1. the launcher
+  ser_send "input keyevent 3"
+  sleep 12
+  ser_send "dumpsys activity activities | grep -m1 mResumedActivity"
+  sleep 6
+  shot 1-launcher
+
+  # 2. the app drawer. Taskbar opens its start menu from its own button, and the
+  # button's side depends on the layout direction, so try the plausible corners
+  # and keep every attempt rather than pretending one is right.
+  ser_send "input tap 12 745"
+  sleep 10
+  shot 2-appdrawer-left
+  ser_send "input keyevent 3"
+  sleep 8
+  ser_send "input tap 1012 745"
+  sleep 10
+  shot 2-appdrawer-right
+  ser_send "input keyevent 3"
+  sleep 8
+
+  # 3. the file manager
   ser_send "am start -n com.android.documentsui/.files.FilesActivity"
   sleep 14
-  mon "screendump $OUT/files.ppm"
-  sleep 1
-  [ -f "$OUT/files.ppm" ] && convert "$OUT/files.ppm" "$OUT/files.png" 2>/dev/null || true
   ser_send "dumpsys activity activities | grep -m1 mResumedActivity"
+  sleep 6
+  shot 3-files
+  ser_send "input keyevent 3"
   sleep 8
-  ser_send "am start -a android.intent.action.VIEW -d file:///sdcard"
-  sleep 12
-  mon "screendump $OUT/files2.ppm"
-  sleep 1
-  [ -f "$OUT/files2.ppm" ] && convert "$OUT/files2.ppm" "$OUT/files2.png" 2>/dev/null || true
+
+  # 4. Settings
+  ser_send "am start -a android.settings.SETTINGS"
+  sleep 16
+  ser_send "dumpsys activity activities | grep -m1 mResumedActivity"
+  sleep 6
+  shot 4-settings
+
+  # 5. Settings > About phone (build, kernel, memory)
+  ser_send "am start -a android.settings.DEVICE_INFO_SETTINGS"
+  sleep 16
+  ser_send "dumpsys activity activities | grep -m1 mResumedActivity"
+  sleep 6
+  shot 5-settings-about
+  ser_send "input keyevent 3"
+  sleep 8
+
+  # 6. the quick settings shade
+  ser_send "cmd statusbar expand-settings"
+  sleep 14
+  shot 6-quicksettings
+  ser_send "cmd statusbar collapse"
+  sleep 4
   ser_send "echo SISEND"
   sleep 3
   mon "screendump $OUT/after-back.ppm"
