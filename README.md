@@ -33,25 +33,30 @@ nobody has finished, not a promise that it can be.
 
 ### Known issue: the "System UI isn't responding" dialog
 
-On a CPU this slow, Android's activity manager times out on one of SystemUI's
-services about a minute after boot. The dropbox entry names it:
+On this emulated CPU, Android's activity manager times out while SystemUI is
+starting its services, and shows its standard "isn't responding" dialog about a
+minute after boot. The dropbox entry names the service:
 
 ```
-Subject: executing service com.android.systemui/.keyguard.KeyguardService
+Subject: executing service com.android.systemui/.SystemUIService
 ```
 
-So it is a service-start timeout in the keyguard, not a crash and not a hang of
-the whole system: the process stays alive, the desktop behind the dialog is
-running, and the dialog is Android's standard "isn't responding" prompt.
+(Before the keyguard was turned off in this build it named
+`com.android.systemui/.keyguard.KeyguardService`; disabling that service did not
+remove the timeout, it moved it to the next one, so the keyguard is off but the
+dialog is not fixed.) It is a service-start timeout, not a crash: SystemUI stays
+alive, the taskbar and the desktop behind the dialog keep working, and the
+dialog can be dismissed with "wait" (انتظار).
 
-The dialog takes focus, which means nothing else on the desktop accepts a click
-until it is dismissed. Tapping "wait" (انتظار) dismisses it and it does not come
-back on that boot. The image also sets `hide_error_dialogs=1` and the boot hook
-dismisses a dialog if one still appears, so the desktop is reachable without a
-tap. This is a workaround, not a fix: the timeout still happens and is still
-recorded in `logcat`, in `/data/anr/` and in the dropbox. Whether it would
-happen at all on the real 2.8 GHz Prescott is unknown, because nothing here has
-been run on that machine.
+It comes back while the timeout keeps firing, so the boot hook dismisses it
+every 20 seconds for the first ten minutes after boot, and the image sets
+`hide_error_dialogs=1` as well. That is a workaround for a slow machine, not a
+fix at the root, and the timeout is still recorded in `logcat`, in `/data/anr/`
+and in the dropbox.
+
+Whether it happens on the real 2.8 GHz Prescott is **unknown**: nothing here has
+been run on that machine. The emulated core reports about 4600 BogoMIPS against
+roughly 5600 for a real Prescott, but a delay loop is not a benchmark.
 
 ## Why it is built this way
 

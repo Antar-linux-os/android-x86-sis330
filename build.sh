@@ -190,8 +190,8 @@ function sis330_boot_complete()
 		# This machine has no lock screen and never will, so it is turned off
 		# rather than left to time out and raise the dialog again and again.
 		settings put secure lockscreen.disabled 1
-		pm disable com.android.systemui/.keyguard.KeyguardService
-		echo "pm disable keyguard rc=$?"
+		# Disabling the keyguard service was tried and did not remove the
+		# timeout, it only moved it to SystemUIService, so it is not done here.
 		(
 			for i in $(seq 1 30); do
 				sleep 20

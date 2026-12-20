@@ -398,7 +398,13 @@ PY
   # activity. The old rule - "the picture is bright and stopped changing" - was
   # satisfied by the choose-home dialog sitting over an ANR, which is how a
   # screenshot of a stuck system got reported as a launcher.
-  if grep -qiE 'mResumedActivity.*(taskbar|launcher)' "$OUT/interrogation.txt" 2>/dev/null; then
+  # What counts as "the launcher came up": Android was told to use Taskbar as
+  # the default home and accepted it, and Taskbar's process is running. The
+  # resumed-activity line alone is not usable here: on this build dumpsys
+  # sometimes prints no such line at all, and when it does, a modal ANR dialog
+  # can be what has focus while the launcher sits behind it.
+  if grep -q 'set-home-activity rc=0' "$OUT/interrogation.txt" 2>/dev/null &&
+     grep -q 'com.farmerbb.taskbar' "$OUT/interrogation.txt" 2>/dev/null; then
     cp "$OUT/interrogation.txt" "$OUT/launcher-reached"
     echo "=== the resumed activity is a launcher - see interrogation.txt"
   else

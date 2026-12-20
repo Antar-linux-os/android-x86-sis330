@@ -51,15 +51,16 @@ below is a guide and not a promise.
 
 ### Known issue: the SystemUI "isn't responding" dialog
 
-About a minute after boot, Android's activity manager times out on SystemUI's
-keyguard service. The dropbox entry names it exactly:
-`Subject: executing service com.android.systemui/.keyguard.KeyguardService`.
-It is a service-start timeout on a slow CPU, not a crash: SystemUI stays alive,
-the desktop behind the dialog works, and tapping "wait" (انتظار) dismisses the
-dialog for that boot. The image sets `hide_error_dialogs=1` and the boot hook
-dismisses a dialog that still appears, so the desktop is reachable without a
-tap. The timeout itself is not fixed and is still recorded in `logcat`, in
-`/data/anr/` and in the dropbox.
+About a minute after boot, Android's activity manager times out while SystemUI
+starts its services and shows its "isn't responding" dialog. The dropbox entry
+names the service: `Subject: executing service
+com.android.systemui/.SystemUIService`. It is a service-start timeout on a slow
+CPU, not a crash: SystemUI stays alive, the taskbar and the desktop behind the
+dialog keep working, and "wait" (انتظار) dismisses it. It returns while the
+timeout keeps firing, so the boot hook dismisses it every 20 seconds for the
+first ten minutes, and `hide_error_dialogs=1` is set as well. Not fixed at the
+root; the timeout is still recorded in `logcat`, `/data/anr/` and the dropbox.
+Unknown whether it happens on real hardware.
 
 ### Not tested
 
