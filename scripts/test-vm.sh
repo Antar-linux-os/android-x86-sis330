@@ -50,8 +50,9 @@ open(p, 'w').write(s)
 print('boot entries now log to ttyS0')
 PY
 
-ISOHDPFX="$(ls /usr/lib/ISOLINUX/isohdpfx.bin /usr/lib/syslinux/mbr/isohdpfx.bin /usr/lib/syslinux/modules/bios/isohdpfx.bin 2>/dev/null | head -1)"
-[ -n "$ISOHDPFX" ] || { echo "isohdpfx.bin not found"; exit 1; }
+ISOHDPFX="$(find /usr/lib /usr/share -name isohdpfx.bin 2>/dev/null | head -1 || true)"
+[ -n "$ISOHDPFX" ] || { echo "isohdpfx.bin not found - install syslinux-common"; exit 1; }
+echo "isohdpfx.bin: $ISOHDPFX"
 
 xorriso -as mkisofs \
   -o "$DBG/test.iso" -V TESTONLY \
