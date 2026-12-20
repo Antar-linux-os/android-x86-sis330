@@ -280,6 +280,10 @@ if [ -S "$OUT/serial.sock" ]; then
   # the reason as well, which is why both are read.
   ser_send "dumpsys dropbox --print system_app_anr 2>/dev/null | head -c 4000"
   sleep 15
+  # The stack of the thread that was stuck, which the head of the file does not
+  # reach.
+  ser_send "grep -A28 main /data/anr/anr_* 2>/dev/null | head -c 4000"
+  sleep 15
   ser_send "dumpsys window | grep -m4 -iE 'mCurrentFocus|mFocusedApp'"
   sleep 10
   ser_send "pm list packages | wc -l"

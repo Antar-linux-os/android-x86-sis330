@@ -186,8 +186,14 @@ function sis330_boot_complete()
 		# boot where the setting is read too late to matter, dismiss one if it
 		# appears. The watcher is best effort: if init reaps it, nothing is lost.
 		settings put global hide_error_dialogs 1
+		# The one service Android times out on at boot is SystemUI's keyguard.
+		# This machine has no lock screen and never will, so it is turned off
+		# rather than left to time out and raise the dialog again and again.
+		settings put secure lockscreen.disabled 1
+		pm disable com.android.systemui/.keyguard.KeyguardService
+		echo "pm disable keyguard rc=$?"
 		(
-			for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+			for i in $(seq 1 30); do
 				sleep 20
 				if dumpsys window 2>/dev/null | grep -q "Application Not Responding"; then
 					echo "dismissed an ANR dialog at uptime $(cat /proc/uptime)" >> $log
