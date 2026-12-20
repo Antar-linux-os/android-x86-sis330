@@ -50,6 +50,34 @@ open(p, 'w').write(s)
 print('boot entries now log to ttyS0')
 PY
 
+# ---------------------------------------------------------------- adb in the debug image only
+# Android's own console is on ttyS0, which gives a shell but no logcat. Turning on
+# adbd over TCP inside the *debug* copy lets the test read sys.boot_completed,
+# logcat and a real screencap from inside Android. The published image is untouched.
+if [ "${ADB_TCP:-1}" = "1" ] && command -v unsquashfs >/dev/null && command -v mksquashfs >/dev/null; then
+  echo "=== turning on adbd over TCP in the debug copy only"
+  unsquashfs -d "$DBG/sfs" "$DBG/tree/system.sfs" >/dev/null
+  debugfs -R "cat /build.prop" "$DBG/sfs/system.img" > "$DBG/build.prop" 2>/dev/null
+  if [ -s "$DBG/build.prop" ]; then
+    grep -q '^persist.adb.tcp.port=' "$DBG/build.prop" || echo 'persist.adb.tcp.port=5555' >> "$DBG/build.prop"
+    grep -q '^service.adb.tcp.port=' "$DBG/build.prop" || echo 'service.adb.tcp.port=5555' >> "$DBG/build.prop"
+    {
+      echo 'rm /build.prop'
+      echo "write $DBG/build.prop /build.prop"
+      echo 'sif /build.prop mode 0100600'
+      echo 'sif /build.prop uid 0'
+      echo 'sif /build.prop gid 0'
+    } > "$DBG/dbg.cmds"
+    debugfs -w -f "$DBG/dbg.cmds" "$DBG/sfs/system.img" >/dev/null 2>&1
+    mksquashfs "$DBG/sfs" "$DBG/tree/system.sfs" -comp gzip -b 131072 -noappend -no-progress -processors 2 >/dev/null
+    echo "adb tcp port set in the debug image"
+  else
+    echo "could not read build.prop from the debug image - continuing without adb"
+  fi
+else
+  echo "=== no squashfs-tools: continuing without adb over TCP"
+fi
+
 ISOHDPFX="$(find /usr/lib /usr/share -name isohdpfx.bin 2>/dev/null | head -1 || true)"
 [ -n "$ISOHDPFX" ] || { echo "isohdpfx.bin not found - install syslinux-common"; exit 1; }
 echo "isohdpfx.bin: $ISOHDPFX"
@@ -71,7 +99,7 @@ if [ "$MODE" = "fast" ]; then
     ACCEL=(-accel kvm -cpu host -smp 2)
     echo "=== MODE=fast: KVM with the host CPU (NOT the target machine)"
   else
-    ACCEL=(-accel tcg -cpu qemu32 -smp 1)
+    ACCEL=(-accel tcg -cpu qemu32 -smp 4)
     echo "=== MODE=fast: no /dev/kvm, falling back to TCG qemu32"
   fi
 else
@@ -87,6 +115,8 @@ qemu-system-i386 \
   -m "$MEM" "${ACCEL[@]}" \
   -cdrom "$DBG/test.iso" -boot d -vga std \
   -display none -no-reboot \
+  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:5555-:5555 \
+  -device e1000,netdev=n0 \
   -monitor unix:/tmp/mon.sock,server,nowait \
   -serial file:"$OUT/serial.log" \
   >"$OUT/qemu.log" 2>&1 &
@@ -94,10 +124,24 @@ QPID=$!
 trap 'kill "$QPID" 2>/dev/null || true' EXIT
 
 mon() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon.sock >/dev/null 2>&1 || true; }
+
+ADB=""
+adb_try() {
+  command -v adb >/dev/null || return 1
+  timeout 20 adb connect 127.0.0.1:5555 >/dev/null 2>&1 || return 1
+  ADB="adb -s 127.0.0.1:5555"
+  $ADB shell true >/dev/null 2>&1 || { ADB=""; return 1; }
+  return 0
+}
+booted() {
+  [ -n "$ADB" ] || return 1
+  v=$(timeout 20 $ADB shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ')
+  [ "$v" = "1" ]
+}
 for _ in $(seq 1 30); do [ -S /tmp/mon.sock ] && break; sleep 1; done
 
 echo "t,mean,md5,stable" > "$OUT/samples.csv"
-prev=""; stable=0; first_lit=""; launcher_at=""
+prev=""; stable=0; first_lit=""; launcher_at=""; booted_at=""
 for i in $(seq 1 "$SAMPLES"); do
   sleep "$INTERVAL"
   ppm=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
@@ -120,6 +164,23 @@ for i in $(seq 1 "$SAMPLES"); do
   if [ -z "$first_lit" ] && awk -v m="$mean" 'BEGIN{exit !(m > 0.005)}'; then
     first_lit="$now"
   fi
+  # ask Android itself, which is better evidence than the pixels
+  if [ -z "$ADB" ]; then adb_try || true; fi
+  if [ -n "$ADB" ]; then
+    bc=$(timeout 20 $ADB shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ')
+    echo "t=+${now}s adb ok, sys.boot_completed=${bc:-?}"
+    if [ "$bc" = "1" ] && [ -z "$booted_at" ]; then
+      booted_at="$now"
+      echo "$now" > "$OUT/boot-completed"
+      timeout 60 $ADB exec-out screencap -p > "$OUT/android-launcher.png" 2>/dev/null || true
+      timeout 60 $ADB shell dumpsys window displays > "$OUT/displays.txt" 2>/dev/null || true
+      timeout 60 $ADB shell getprop > "$OUT/getprop.txt" 2>/dev/null || true
+      timeout 60 $ADB logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
+      timeout 60 $ADB shell "cat /proc/meminfo; echo; ps -A" > "$OUT/inside.txt" 2>/dev/null || true
+      echo "Android reports sys.boot_completed=1 at +${now}s"
+      break
+    fi
+  fi
   # the launcher: something bright that has stopped changing
   if [ -z "$launcher_at" ] && [ "$i" -ge "$MIN_SAMPLES" ] && [ "$stable" -ge "$STABLE_NEEDED" ]; then
     if awk -v m="$mean" 'BEGIN{exit !(m > 0.02)}'; then
@@ -131,6 +192,11 @@ for i in $(seq 1 "$SAMPLES"); do
   fi
 done
 
+# one last look inside, even if Android never reported boot_completed
+if [ -n "$ADB" ]; then
+  timeout 60 $ADB logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
+  timeout 60 $ADB shell getprop > "$OUT/getprop.txt" 2>/dev/null || true
+fi
 mon "quit"
 sleep 2
 kill "$QPID" 2>/dev/null || true
@@ -151,6 +217,7 @@ rm -f "$OUT"/*.ppm
   echo "total test time: ${TOTAL}s"
   echo "first non-black frame: ${first_lit:-none}"
   echo "launcher detected: ${launcher_at:-no}"
+  echo "android sys.boot_completed: ${booted_at:-no}"
 } > "$OUT/timing.txt"
 cat "$OUT/timing.txt"
 

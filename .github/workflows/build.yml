@@ -42,7 +42,7 @@ jobs:
   boot-prescott:
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +50,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
-            xorriso isolinux syslinux-common syslinux-utils
+            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs
+          sudo apt-get install -y -qq adb || sudo apt-get install -y -qq android-tools-adb
 
       - name: Fetch the ISO
         uses: actions/download-artifact@v4
@@ -61,7 +62,7 @@ jobs:
       - name: Boot test - Prescott, 768 MB, no GPU
         env:
           MODE: prescott
-          SAMPLES: 120
+          SAMPLES: 200
           INTERVAL: 30
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-prescott
 
@@ -77,6 +78,12 @@ jobs:
             vm-prescott/samples.csv
             vm-prescott/timing.txt
             vm-prescott/launcher-reached
+            vm-prescott/boot-completed
+            vm-prescott/android-launcher.png
+            vm-prescott/logcat.txt
+            vm-prescott/getprop.txt
+            vm-prescott/inside.txt
+            vm-prescott/displays.txt
           if-no-files-found: warn
 
   # A quick answer to "does the image boot at all", on the host CPU. Not the
@@ -92,7 +99,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
-            xorriso isolinux syslinux-common syslinux-utils
+            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs
+          sudo apt-get install -y -qq adb || sudo apt-get install -y -qq android-tools-adb
 
       - name: Fetch the ISO
         uses: actions/download-artifact@v4
@@ -103,8 +111,9 @@ jobs:
       - name: Boot test - host CPU under KVM, quick check
         env:
           MODE: fast
-          SAMPLES: 90
+          SAMPLES: 150
           INTERVAL: 10
+          MEM: 1024
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
 
       - name: Upload screenshots, serial log and timing
@@ -119,6 +128,12 @@ jobs:
             vm-fast/samples.csv
             vm-fast/timing.txt
             vm-fast/launcher-reached
+            vm-fast/boot-completed
+            vm-fast/android-launcher.png
+            vm-fast/logcat.txt
+            vm-fast/getprop.txt
+            vm-fast/inside.txt
+            vm-fast/displays.txt
           if-no-files-found: warn
 
   publish:
@@ -145,7 +160,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ ! -f vm/launcher-reached ]; then
+          if [ ! -f vm/boot-completed ] && [ ! -f vm/launcher-reached ]; then
             echo "The Prescott boot test never reached a launcher - not publishing."
             exit 1
           fi
