@@ -118,12 +118,19 @@ qemu-system-i386 \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:5555-:5555 \
   -device e1000,netdev=n0 \
   -monitor unix:/tmp/mon.sock,server,nowait \
-  -serial file:"$OUT/serial.log" \
+  -serial unix:"$OUT/serial.sock",server,nowait \
   >"$OUT/qemu.log" 2>&1 &
 QPID=$!
 trap 'kill "$QPID" 2>/dev/null || true' EXIT
 
 mon() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon.sock >/dev/null 2>&1 || true; }
+
+# the serial line carries Android's console shell, so commands typed here run in
+# the guest even when the UI is stuck behind an ANR dialog
+: > "$OUT/serial.log"
+socat -u UNIX-CONNECT:"$OUT/serial.sock" - > "$OUT/serial.log" 2>/dev/null &
+SER=$!
+ser_send() { printf '%s\r' "$1" | socat - UNIX-CONNECT:"$OUT/serial.sock" >/dev/null 2>&1 || true; }
 
 ADB=""
 adb_try() {
@@ -192,6 +199,39 @@ for i in $(seq 1 "$SAMPLES"); do
   fi
 done
 
+# ---------------------------------------------------------------- ask the guest
+if [ -S "$OUT/serial.sock" ]; then
+  echo "=== asking the guest through the serial console"
+  ser_send ""
+  sleep 3
+  # framebuffer geometry, before anything is blamed on speed: if these numbers do
+  # not agree with what Android thinks the display is, the picture is wrong for a
+  # reason that has nothing to do with the CPU
+  ser_send "for f in name virtual_size stride bits_per_pixel modes state; do echo -n \"fb0/\$f: \"; cat /sys/class/graphics/fb0/\$f 2>/dev/null || echo missing; done"
+  sleep 6
+  ser_send "dmesg | grep -iE 'vesa|fb0|simple-framebuffer|Console: switching' | tail -20"
+  sleep 6
+  ser_send "getprop sys.boot_completed"
+  sleep 5
+  ser_send "getprop init.svc.bootanim"
+  sleep 3
+  ser_send "logcat -d -t 500 > /dev/ttyS0 2>&1"
+  sleep 25
+  ser_send "dumpsys activity activities 2>/dev/null | head -40"
+  sleep 10
+  ser_send "ps -A 2>/dev/null | grep -iE 'systemui|surfaceflinger|zygote|taskbar'"
+  sleep 8
+  ser_send "wm size; wm density"
+  sleep 6
+  ser_send "dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'Display|visible|refresh|size' | head -20"
+  sleep 8
+  ser_send "input keyevent 4"
+  sleep 4
+  mon "screendump $OUT/after-back.ppm"
+  sleep 1
+  [ -f "$OUT/after-back.ppm" ] && convert "$OUT/after-back.ppm" "$OUT/after-back.png" 2>/dev/null || true
+fi
+
 # one last look inside, even if Android never reported boot_completed
 if [ -n "$ADB" ]; then
   timeout 60 $ADB logcat -d > "$OUT/logcat.txt" 2>/dev/null || true
@@ -200,6 +240,7 @@ fi
 mon "quit"
 sleep 2
 kill "$QPID" 2>/dev/null || true
+kill "${SER:-0}" 2>/dev/null || true
 TOTAL=$(( $(date +%s) - START ))
 echo "=== total test time: ${TOTAL}s"
 
