@@ -111,6 +111,7 @@ echo "=== booting $DBG/test.iso"
 rm -f /tmp/mon.sock
 START=$(date +%s)
 
+rm -f "$OUT/serial.sock"
 qemu-system-i386 \
   -m "$MEM" "${ACCEL[@]}" \
   -cdrom "$DBG/test.iso" -boot d -vga std \
@@ -128,9 +129,21 @@ mon() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon.sock >/dev/null 2>&1 
 # the serial line carries Android's console shell, so commands typed here run in
 # the guest even when the UI is stuck behind an ANR dialog
 : > "$OUT/serial.log"
-socat -u UNIX-CONNECT:"$OUT/serial.sock" - > "$OUT/serial.log" 2>/dev/null &
+# the socket exists only once qemu is up, so keep trying until it connects -
+# a single attempt loses every boot message and there is nothing to diagnose
+(
+  for _ in $(seq 1 100); do
+    if [ -S "$OUT/serial.sock" ]; then
+      socat -u UNIX-CONNECT:"$OUT/serial.sock" - >> "$OUT/serial.log" 2>/dev/null && exit 0
+    fi
+    sleep 0.3
+  done
+) &
 SER=$!
-ser_send() { printf '%s\r' "$1" | socat - UNIX-CONNECT:"$OUT/serial.sock" >/dev/null 2>&1 || true; }
+ser_send() {
+  printf '%s\r' "$1" | socat - UNIX-CONNECT:"$OUT/serial.sock" >/dev/null 2>&1 && return 0
+  return 1
+}
 
 ADB=""
 adb_try() {
@@ -207,6 +220,8 @@ if [ -S "$OUT/serial.sock" ]; then
   # framebuffer geometry, before anything is blamed on speed: if these numbers do
   # not agree with what Android thinks the display is, the picture is wrong for a
   # reason that has nothing to do with the CPU
+  ser_send "cat /proc/cmdline"
+  sleep 3
   ser_send "for f in name virtual_size stride bits_per_pixel modes state; do echo -n \"fb0/\$f: \"; cat /sys/class/graphics/fb0/\$f 2>/dev/null || echo missing; done"
   sleep 6
   ser_send "dmesg | grep -iE 'vesa|fb0|simple-framebuffer|Console: switching' | tail -20"
@@ -265,5 +280,6 @@ cat "$OUT/timing.txt"
 echo "=== emulated CPU as the guest sees it"
 grep -i -m3 -E 'bogomips|Calibrating delay' "$OUT/serial.log" || echo "(no BogoMIPS line in serial.log)"
 
+echo "=== serial capture: $(stat -c %s "$OUT/serial.log" 2>/dev/null || echo 0) bytes"
 echo "=== last kernel lines"
 tail -20 "$OUT/serial.log" 2>/dev/null || echo "(serial.log is empty - the kernel never reached the console)"

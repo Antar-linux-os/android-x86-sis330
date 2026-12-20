@@ -61,7 +61,7 @@ jobs:
       - name: Framebuffer and display geometry
         env:
           MODE: fast
-          SAMPLES: 15
+          SAMPLES: 26
           INTERVAL: 10
           MEM: 1024
           ADB_TCP: 0
