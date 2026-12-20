@@ -179,6 +179,22 @@ function sis330_boot_complete()
 		am start -a android.intent.action.MAIN -c android.intent.category.HOME
 		echo "am start rc=$?"
 		input keyevent 3
+		# A single-core machine this slow can leave SystemUI looking unresponsive
+		# for a moment after boot. The dialog takes focus and eats input, so the
+		# desktop is unreachable until somebody taps "wait". Suppress the dialog
+		# (the event is still recorded in logcat and in the dropbox) and, for the
+		# boot where the setting is read too late to matter, dismiss one if it
+		# appears. The watcher is best effort: if init reaps it, nothing is lost.
+		settings put global hide_error_dialogs 1
+		(
+			for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+				sleep 20
+				if dumpsys window 2>/dev/null | grep -q "Application Not Responding"; then
+					echo "dismissed an ANR dialog at uptime $(cat /proc/uptime)" >> $log
+					input keyevent 4
+				fi
+			done
+		) >/dev/null 2>&1 &
 		echo "--- readback"
 		settings get global window_animation_scale
 		settings get global transition_animation_scale

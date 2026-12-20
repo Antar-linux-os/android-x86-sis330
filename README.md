@@ -31,6 +31,20 @@ nobody has finished, not a promise that it can be.
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
 | Sound, suspend, Wi-Fi, install to disk on that machine | **no - untested** |
 
+### Known issue: the "System UI isn't responding" dialog
+
+On a CPU this slow, SystemUI can be considered unresponsive for a moment about a
+minute after boot, and Android shows its "isn't responding" dialog. The dialog
+takes focus, so nothing else on the desktop accepts a click until it is
+dismissed, and tapping "wait" (انتظار) dismisses it and it does not come back.
+The system underneath is running normally the whole time.
+
+The image now sets `hide_error_dialogs=1` and the boot hook dismisses a dialog
+if one appears anyway, so the desktop is reachable without a tap. The event is
+still recorded: `logcat` keeps the ANR line, `/data/anr/` keeps the trace and
+the dropbox keeps the entry. This is a workaround for a slow machine, not a fix
+for a bug, and it is stated here rather than hidden.
+
 The QEMU result is not a claim about the SiS 330. It proves the image boots and
 that the software rendering path works. Real hardware is a different thing: the
 VBIOS, the panel's EDID and the memory map are all its own.

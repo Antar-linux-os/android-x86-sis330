@@ -275,6 +275,11 @@ if [ -S "$OUT/serial.sock" ]; then
   # blocked thread and what it was waiting on.
   ser_send "cat /data/anr/anr_* 2>/dev/null | head -c 9000"
   sleep 20
+  # The reason line ("Subject: ...") is written at the end of the ANR record,
+  # and the head of the file is mostly GC histograms. The dropbox entry carries
+  # the reason as well, which is why both are read.
+  ser_send "dumpsys dropbox --print system_app_anr 2>/dev/null | head -c 4000"
+  sleep 15
   ser_send "dumpsys window | grep -m4 -iE 'mCurrentFocus|mFocusedApp'"
   sleep 10
   ser_send "pm list packages | wc -l"
