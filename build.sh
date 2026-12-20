@@ -187,7 +187,7 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 old = 'add_entry "$live" quiet\n'
-new = ('add_entry "$live - VESA, software rendering" nomodeset vga=792 DPI=160 '
+new = ('add_entry "$live - VESA 1024x768 16-bit, software rendering" nomodeset vga=791 DPI=160 '
        'SETUPWIZARD=0 quiet\n' + old)
 if old not in s:
     print('EFI config: expected entry line not found, leaving it alone')

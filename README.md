@@ -15,15 +15,17 @@ slow one - is worth having for anyone with the same chipset.
 
 ## What was tested, and what was not
 
-**Status: the image builds, and the boot test has not passed yet.** Until the
-release notes say otherwise, nothing here claims that this image boots - not on
-the author's machine and not on any machine.
+**Status: it boots to Android's UI in QEMU, and it has not reached a launcher
+cleanly yet.** Until the release notes say otherwise, nothing here claims this
+image is usable, and nothing claims anything at all about real SiS hardware.
 
 | | |
 |---|---|
 | Builds from the official ISO, reproducibly, on GitHub Actions | yes |
-| Booted in QEMU as a Pentium 4 Prescott, 768 MB, plain VGA, no GPU | **not yet** - the first build that completes a boot test is published with its screenshots and its boot time |
-| Reaches the Android launcher, Arabic | **not yet** (same run) |
+| Kernel boots, Android userspace starts, VESA framebuffer works | yes (QEMU) |
+| Correct picture at 1024x768, not tiled | yes, with a 16-bit framebuffer - see "Why 16-bit" |
+| Reaches the Android launcher, Arabic, without a stuck dialog | **not yet** |
+| Boot time on one core | **not measured yet** - every number so far was taken on a picture that was wrong, or on a CPU that was not the target |
 | Boots on real SiS 330 hardware | **no - untested.** The author has the machine but no result has been recorded yet |
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
 | Sound, suspend, Wi-Fi, install to disk on that machine | **no - untested** |
@@ -77,6 +79,34 @@ Against the official `android-x86-8.1-r6.iso` (32-bit, sha256
 
 The system image is grown by 200 MB before repacking so there is room for
 additions; `system.sfs` keeps the original gzip squashfs format.
+
+## Why 16-bit and not 32-bit
+
+This was measured on the built image, not assumed. With \`vga=792\` the kernel
+reports:
+
+\`\`\`
+vesafb: mode is 1024x768x24, linelength=3072
+fb0/virtual_size: 1024,768
+fb0/stride: 3072
+fb0/bits_per_pixel: 24
+\`\`\`
+
+24 bits per pixel means a row of 1024 pixels is 3072 bytes. Android's gralloc
+writes 32-bit pixels, 4096 bytes per row. So every row it writes begins 1024
+bytes further along than the row before it; 4096/1024 = 4, the displacement
+wraps every fourth row, and the screen shows the picture four times across,
+squeezed into a quarter width each. That is exactly what the first boot tests
+looked like, and it is a geometry bug, not a slow CPU.
+
+\`vga=791\` asks for 16-bit RGB565 instead: 2048 bytes per row, stride matches
+what the framebuffer reports, and the picture is correct. It also halves the
+bytes copied to the screen every frame, which is worth having on one core.
+
+If your card's VBE really does offer 32-bit at 1024x768, the \`32-bit\` menu
+entry will give you a correct picture too and slightly better colour. If it
+gives you four squeezed copies of the screen, that mode is not what it claims -
+go back to the default entry.
 
 ## Writing it to a USB stick
 
@@ -132,6 +162,19 @@ H.264 may be watchable, 640x480 should be, 720p and above will not. This has
 **not** been measured on a real SiS 330 machine. Measuring it is the next thing
 worth doing on real hardware.
 
+## Android version
+
+The base image is a table at the top of \`build.sh\`. Switching is one variable:
+
+\`\`\`sh
+ANDROID_VERSION=9.0 sudo ./build.sh
+\`\`\`
+
+8.1-r6 is the default and the only one tested. 9.0-r2 is wired in - its own ISO,
+URL and checksum (the project publishes sha1 for that release) - but its system
+layout is unverified: nothing has been built or booted from it yet, so treat a
+9.0 image as untested until a build log and a boot test say otherwise.
+
 ## Build it yourself
 
 ```sh
@@ -170,5 +213,7 @@ of their release and does not redistribute it as its own.
 Pentium 4. مفيش تعريف للكارت على أندرويد ومش ممكن يتعمل، فالأندرويد بيرسم
 بالمعالج (SwiftShader) وبيعرض الصورة عن طريق VESA.
 
-اللي اتجرّب: إنها بتقلع وتوصل للشاشة الرئيسية بالعربي جوه QEMU.
+اللي اتجرّب: إنها بتقلع وأندرويد بيشتغل جوه QEMU، والصورة بتبقى صح على
+1024x768 بـ16-bit (الـ32-bit كان بيطلع الصورة مكررة أربع مرات لأن الـstride
+مش مطابق). لسه ما وصلتش لشاشة رئيسية سليمة، ولسه مفيش قياس وقت إقلاع.
 اللي لسه: الجهاز الحقيقي نفسه، والفيديو، والصوت. مفيش أي ادعاء إنها سريعة.

@@ -122,12 +122,21 @@ if [ "$MODE" = "fast" ]; then
     echo "=== MODE=fast: no /dev/kvm, falling back to TCG qemu32 on four cores"
   fi
 else
-  if ! "$QEMU" -cpu help 2>/dev/null | grep -qw Prescott; then
-    echo "FATAL: $QEMU has no Prescott CPU model - refusing to call this a Prescott run"
-    "$QEMU" -cpu help 2>/dev/null | head -20
-    exit 1
+  # qemu has no Prescott model at all (checked: qemu 6.2, both binaries). The
+  # closest model it does have is coreduo: SSE3, no SSSE3, one core when -smp 1
+  # - the two things that decide whether this image runs on his chip. It is not
+  # a Prescott, and the report has to say so.
+  CPU=""
+  for m in Prescott coreduo pentium3 qemu32; do
+    if "$QEMU" -cpu help 2>/dev/null | grep -qw "$m"; then CPU="$m"; break; fi
+  done
+  [ -n "$CPU" ] || { echo "FATAL: $QEMU offers none of Prescott/coreduo/pentium3/qemu32"; exit 1; }
+  ACCEL=(-accel tcg -cpu "$CPU" -smp 1)
+  echo "=== MODE=prescott: TCG, one core, cpu model '$CPU', ${MEM} MB"
+  if [ "$CPU" != "Prescott" ]; then
+    echo "=== NOTE: qemu has no Prescott model. '$CPU' is the closest: SSE3, no SSSE3,"
+    echo "===       one core. The emulated clock is far below 3 GHz either way."
   fi
-  echo "=== MODE=prescott: TCG, one Pentium 4 Prescott core, ${MEM} MB"
 fi
 
 # ---------------------------------------------------------------- boot
