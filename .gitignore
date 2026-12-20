@@ -1,0 +1,7 @@
+work/
+out/
+vm/
+*.iso
+*.ppm
+*.sha256
+android-x86-8.1-r6.iso

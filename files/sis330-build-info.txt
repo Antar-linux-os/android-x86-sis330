@@ -1,0 +1,19 @@
+Android-x86 8.1-r6, repacked for the SiS 330 "Xabre" on a Pentium 4.
+
+Base image : android-x86-8.1-r6.iso (32-bit, official)
+Base sha256: f58aed4d1961386ef3974149c9c74af8ddbb4604a7e4f5772a5bf37d780e0eee
+
+Changes in this repack
+  - default boot entry is VESA (vesafb), nomodeset, vga=792 (1024x768x32),
+    DPI=160, first-boot setup wizard disabled
+  - default locale ar-EG (Arabic, Egypt), timezone Africa/Cairo
+  - boot menu keeps the upstream entries, plus 800x600 and vga=ask fallbacks
+
+What this image does not have, and cannot have
+  - no SiS graphics driver for Android: none exists, and the kernel in this
+    release carries no sisfb either. Rendering is SwiftShader (CPU), output
+    goes through gralloc.default to /dev/fb0 (vesafb).
+  - no hardware video decode of any kind. Video is decoded by the CPU.
+
+This file is only a record of how the image was made. See the repository
+README for what was tested and what was not.
