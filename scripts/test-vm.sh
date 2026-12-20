@@ -41,10 +41,19 @@ rm -rf "$DBG/tree/[[]BOOT]"
 CFG="$(find "$DBG/tree" -maxdepth 3 -name isolinux.cfg | head -1)"
 [ -n "$CFG" ] || { echo "no isolinux.cfg in the extracted test ISO"; exit 1; }
 python3 - "$CFG" <<'PY'
-import re, sys
+import os, re, sys
 p = sys.argv[1]
 s = open(p).read()
 s = s.replace(' quiet ', ' ').replace(' quiet\n', '\n')
+# FB_MODE overrides the framebuffer mode for this boot only, so a probe can try
+# vga= and video=vesafb: variants without touching the shipped boot menu.
+fb = os.environ.get('FB_MODE', '').strip()
+if fb:
+    if fb.startswith('video='):
+        s = re.sub(r'nomodeset\s+vga=\S+', 'nomodeset ' + fb, s)
+    else:
+        s = re.sub(r'vga=\S+', fb, s)
+    print('framebuffer override for this boot: ' + fb)
 s = re.sub(r'^(\s*append .*)$', lambda m: m.group(1) + ' console=ttyS0,115200', s, flags=re.M)
 open(p, 'w').write(s)
 print('boot entries now log to ttyS0')

@@ -43,6 +43,10 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fb: ['vga=792', 'vga=0x348', 'video=vesafb:1024x768-32@60', 'vga=791']
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
-            xorriso isolinux syslinux-common syslinux-utils
+            xorriso isolinux syslinux-common syslinux-utils python3
 
       - name: Fetch the ISO
         uses: actions/download-artifact@v4
@@ -58,25 +62,26 @@ jobs:
           name: iso
           path: out
 
-      - name: Framebuffer and display geometry
+      - name: Framebuffer geometry with ${{ matrix.fb }}
         env:
           MODE: fast
           SAMPLES: 26
           INTERVAL: 10
           MEM: 1024
           ADB_TCP: 0
-        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-probe
+          FB_MODE: ${{ matrix.fb }}
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso "vm-probe-${{ strategy.job-index }}"
 
       - name: Upload the geometry evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: proof-probe
+          name: proof-probe-${{ strategy.job-index }}
           path: |
-            vm-probe/serial.log
-            vm-probe/*.png
-            vm-probe/timing.txt
-            vm-probe/samples.csv
+            vm-probe-${{ strategy.job-index }}/serial.log
+            vm-probe-${{ strategy.job-index }}/*.png
+            vm-probe-${{ strategy.job-index }}/timing.txt
+            vm-probe-${{ strategy.job-index }}/samples.csv
           if-no-files-found: warn
 
   # The target machine, as closely as QEMU can be made to look like it:
