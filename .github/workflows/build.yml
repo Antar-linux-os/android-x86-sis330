@@ -103,7 +103,8 @@ jobs:
             vm-fast/launcher-reached
             vm-fast/android-launcher.png
             vm-fast/1-launcher.png
-            vm-fast/2-appdrawer-left.png
+            vm-fast/2-appdrawer-grid.png
+            vm-fast/2-appdrawer-start.png
             vm-fast/2-appdrawer-right.png
             vm-fast/3-files.png
             vm-fast/4-settings.png
@@ -171,7 +172,8 @@ jobs:
             vm-prescott/launcher-reached
             vm-prescott/android-launcher.png
             vm-prescott/1-launcher.png
-            vm-prescott/2-appdrawer-left.png
+            vm-prescott/2-appdrawer-grid.png
+            vm-prescott/2-appdrawer-start.png
             vm-prescott/2-appdrawer-right.png
             vm-prescott/3-files.png
             vm-prescott/4-settings.png

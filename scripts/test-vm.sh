@@ -270,8 +270,13 @@ if [ -S "$OUT/serial.sock" ]; then
   sleep 8
   ser_send "ls /data/anr"
   sleep 4
-  ser_send "head -c 3000 /data/anr/traces.txt"
-  sleep 6
+  # The ANR record is a per-event file named anr_<date>, not traces.txt. This is
+  # the only thing that says why SystemUI was considered unresponsive: the
+  # blocked thread and what it was waiting on.
+  ser_send "cat /data/anr/anr_* 2>/dev/null | head -c 9000"
+  sleep 20
+  ser_send "dumpsys window | grep -m4 -iE 'mCurrentFocus|mFocusedApp'"
+  sleep 10
   ser_send "pm list packages | wc -l"
   sleep 5
   ser_send "logcat -d -b all | grep -iE 'ANR in|FATAL EXCEPTION' | tail -20"
@@ -309,13 +314,22 @@ if [ -S "$OUT/serial.sock" ]; then
   # 2. the app drawer. Taskbar opens its start menu from its own button, and the
   # button's side depends on the layout direction, so try the plausible corners
   # and keep every attempt rather than pretending one is right.
-  ser_send "input tap 12 745"
-  sleep 10
-  shot 2-appdrawer-left
+  # Taskbar draws a round start button and a grid (all apps) button on its bar.
+  # In this image's RTL layout they sat at the bottom left in the frame that
+  # exposed them, so try those first, then the opposite corner, and keep every
+  # frame rather than assuming which one worked.
+  ser_send "input tap 79 689"
+  sleep 12
+  shot 2-appdrawer-grid
+  ser_send "input keyevent 3"
+  sleep 8
+  ser_send "input tap 38 689"
+  sleep 12
+  shot 2-appdrawer-start
   ser_send "input keyevent 3"
   sleep 8
   ser_send "input tap 1012 745"
-  sleep 10
+  sleep 12
   shot 2-appdrawer-right
   ser_send "input keyevent 3"
   sleep 8
