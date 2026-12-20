@@ -170,8 +170,14 @@ else
 fi
 
 # ---------------------------------------------------------------- repack ISO
-ISOHDPFX="${ISOHDPFX:-$(ls /usr/lib/ISOLINUX/isohdpfx.bin /usr/lib/syslinux/mbr/isohdpfx.bin /usr/lib/syslinux/modules/bios/isohdpfx.bin 2>/dev/null | head -1)}"
-[ -n "$ISOHDPFX" ] || die "isohdpfx.bin not found (install isolinux / syslinux-utils)"
+# isohdpfx.bin moved around between distro releases (isolinux, syslinux-common,
+# syslinux-utils); look for it instead of guessing, and do not let a failed
+# lookup kill the script through set -e.
+if [ -z "${ISOHDPFX:-}" ]; then
+  ISOHDPFX="$(find /usr/lib /usr/share -name isohdpfx.bin 2>/dev/null | head -1 || true)"
+fi
+[ -n "${ISOHDPFX:-}" ] || die "isohdpfx.bin not found - install syslinux-common (or isolinux)"
+log "isohdpfx.bin: $ISOHDPFX"
 
 log "building the ISO"
 xorriso -as mkisofs \
