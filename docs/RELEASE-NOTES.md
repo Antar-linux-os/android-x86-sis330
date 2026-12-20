@@ -42,8 +42,24 @@ the settings read-back, and the screenshots from the QEMU monitor.
 
 The one-core boot test runs `-cpu coreduo -smp 1`, because qemu has no Prescott
 model: SSE3 without SSSE3 on one core, which is what decides whether the image
-runs on that chip. The emulated clock is far below the real 2.8 GHz, so the
-timing is a ceiling, not a promise.
+runs on that chip. **Everything in this release was measured under emulation.
+Nothing here has been run on a real SiS 330 or a real Pentium 4.** The emulated
+core reports about 4600 BogoMIPS against roughly 5600 for a real Prescott 2.8
+GHz, but a delay-loop calibration is not a benchmark, and the memory subsystem
+and the AGP path on the real machine are nothing like the host's, so the number
+below is a guide and not a promise.
+
+### Known issue: the SystemUI "isn't responding" dialog
+
+About a minute after boot, Android's activity manager times out on SystemUI's
+keyguard service. The dropbox entry names it exactly:
+`Subject: executing service com.android.systemui/.keyguard.KeyguardService`.
+It is a service-start timeout on a slow CPU, not a crash: SystemUI stays alive,
+the desktop behind the dialog works, and tapping "wait" (انتظار) dismisses the
+dialog for that boot. The image sets `hide_error_dialogs=1` and the boot hook
+dismisses a dialog that still appears, so the desktop is reachable without a
+tap. The timeout itself is not fixed and is still recorded in `logcat`, in
+`/data/anr/` and in the dropbox.
 
 ### Not tested
 

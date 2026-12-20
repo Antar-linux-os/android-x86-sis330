@@ -33,27 +33,25 @@ nobody has finished, not a promise that it can be.
 
 ### Known issue: the "System UI isn't responding" dialog
 
-On a CPU this slow, SystemUI can be considered unresponsive for a moment about a
-minute after boot, and Android shows its "isn't responding" dialog. The dialog
-takes focus, so nothing else on the desktop accepts a click until it is
-dismissed, and tapping "wait" (انتظار) dismisses it and it does not come back.
-The system underneath is running normally the whole time.
+On a CPU this slow, Android's activity manager times out on one of SystemUI's
+services about a minute after boot. The dropbox entry names it:
 
-The image now sets `hide_error_dialogs=1` and the boot hook dismisses a dialog
-if one appears anyway, so the desktop is reachable without a tap. The event is
-still recorded: `logcat` keeps the ANR line, `/data/anr/` keeps the trace and
-the dropbox keeps the entry. This is a workaround for a slow machine, not a fix
-for a bug, and it is stated here rather than hidden.
+```
+Subject: executing service com.android.systemui/.keyguard.KeyguardService
+```
 
-The QEMU result is not a claim about the SiS 330. It proves the image boots and
-that the software rendering path works. Real hardware is a different thing: the
-VBIOS, the panel's EDID and the memory map are all its own.
+So it is a service-start timeout in the keyguard, not a crash and not a hang of
+the whole system: the process stays alive, the desktop behind the dialog is
+running, and the dialog is Android's standard "isn't responding" prompt.
 
-**About the emulated CPU.** qemu has no Prescott model. The boot test runs
-`-cpu coreduo -smp 1`, which is the closest thing it has: SSE3 without SSSE3, on
-one core, which are the two things that decide whether this image runs on that
-chip. It is not a Prescott, and its emulated clock is far below the real 2.8 GHz,
-so a timing from it is a ceiling, not a promise.
+The dialog takes focus, which means nothing else on the desktop accepts a click
+until it is dismissed. Tapping "wait" (انتظار) dismisses it and it does not come
+back on that boot. The image also sets `hide_error_dialogs=1` and the boot hook
+dismisses a dialog if one still appears, so the desktop is reachable without a
+tap. This is a workaround, not a fix: the timeout still happens and is still
+recorded in `logcat`, in `/data/anr/` and in the dropbox. Whether it would
+happen at all on the real 2.8 GHz Prescott is unknown, because nothing here has
+been run on that machine.
 
 ## Why it is built this way
 
