@@ -4,15 +4,31 @@ Base image : android-x86-8.1-r6.iso (32-bit, official)
 Base sha256: f58aed4d1961386ef3974149c9c74af8ddbb4604a7e4f5772a5bf37d780e0eee
 
 Changes in this repack
-  - default boot entry is VESA (vesafb), nomodeset, vga=792 (1024x768x32),
-    DPI=160, first-boot setup wizard disabled
+  - default boot entry is VESA (vesafb), nomodeset, vga=791 (1024x768x16),
+    DPI=160, first-boot setup wizard disabled. 16 bits per pixel because the
+    24-bit mode reports a 3072-byte stride while Android writes 4096, which
+    tiles the picture four times across.
+  - a "Radeon" entry boots without nomodeset for a Radeon HD 3650/4650, if the
+    card is ever replaced; the image carries radeon.ko, the RV635/RV730
+    firmware, Mesa r600, gralloc.drm and hwcomposer.drm.
   - default locale ar-EG (Arabic, Egypt), timezone Africa/Cairo
-  - boot menu keeps the upstream entries, plus 800x600 and vga=ask fallbacks
+  - Taskbar is the home screen; Launcher3 is not in this image, so there is no
+    "choose home app" dialog at boot
+  - Google account services are not in this image: no Play Store, no Play
+    Services, no Google search, no Google setup wizard. Apps that require Play
+    Services will refuse to run; sideloaded APKs that do not need it will.
+  - low-RAM mode (ro.config.low_ram), for a machine with 768 MB
+  - /etc/init.sh sets the display settings at every boot (animations off, no
+    auto-rotate, quick-settings tiles without airplane mode and battery saver,
+    cached-process cap) and logs what it did to /data/local/tmp/sis330-boot.log,
+    because /data is a tmpfs on the live image and nothing in it survives a
+    reboot.
 
 What this image does not have, and cannot have
   - no SiS graphics driver for Android: none exists, and the kernel in this
     release carries no sisfb either. Rendering is SwiftShader (CPU), output
-    goes through gralloc.default to /dev/fb0 (vesafb).
+    goes through gralloc.default to /dev/fb0 (vesafb). There is no 3D of any
+    kind on this card.
   - no hardware video decode of any kind. Video is decoded by the CPU.
 
 This file is only a record of how the image was made. See the repository

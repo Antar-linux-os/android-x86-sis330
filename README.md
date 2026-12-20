@@ -1,8 +1,8 @@
 # Android-x86 8.1 for SiS 330 "Xabre" / Pentium 4
 
 An unofficial repack of **Android-x86 8.1-r6 (32-bit)** that boots on a 2003-era
-machine with a **SiS 330 "Xabre"** integrated GPU: Pentium 4 Prescott, 768 MB
-RAM, 1280x800 panel, legacy BIOS.
+machine with a **SiS 330 "Xabre"** GPU: Pentium 4 Prescott, 768 MB RAM,
+1280x800 panel, legacy BIOS.
 
 Nothing here is an Android port and nothing here makes the GPU work. Android has
 no driver for this chip, none can be written from public information, and the
@@ -15,17 +15,13 @@ slow one - is worth having for anyone with the same chipset.
 
 ## What was tested, and what was not
 
-**Status: it boots to Android's UI in QEMU, and it has not reached a launcher
-cleanly yet.** Until the release notes say otherwise, nothing here claims this
-image is usable, and nothing claims anything at all about real SiS hardware.
-
 | | |
 |---|---|
 | Builds from the official ISO, reproducibly, on GitHub Actions | yes |
 | Kernel boots, Android userspace starts, VESA framebuffer works | yes (QEMU) |
 | Correct picture at 1024x768, not tiled | yes, with a 16-bit framebuffer - see "Why 16-bit" |
-| Reaches the Android launcher, Arabic, without a stuck dialog | **not yet** |
-| Boot time on one core | **not measured yet** - every number so far was taken on a picture that was wrong, or on a CPU that was not the target |
+| Taskbar starts as the home screen, with no "choose home app" dialog | see the release notes for the build you downloaded |
+| Boot time on one core | see the release notes - every number is measured, and every number carries the coreduo caveat below |
 | Boots on real SiS 330 hardware | **no - untested.** The author has the machine but no result has been recorded yet |
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
 | Sound, suspend, Wi-Fi, install to disk on that machine | **no - untested** |
@@ -33,6 +29,12 @@ image is usable, and nothing claims anything at all about real SiS hardware.
 The QEMU result is not a claim about the SiS 330. It proves the image boots and
 that the software rendering path works. Real hardware is a different thing: the
 VBIOS, the panel's EDID and the memory map are all its own.
+
+**About the emulated CPU.** qemu has no Prescott model. The boot test runs
+`-cpu coreduo -smp 1`, which is the closest thing it has: SSE3 without SSSE3, on
+one core, which are the two things that decide whether this image runs on that
+chip. It is not a Prescott, and its emulated clock is far below the real 2.8 GHz,
+so a timing from it is a ceiling, not a promise.
 
 ## Why it is built this way
 
@@ -45,7 +47,7 @@ VBIOS, the panel's EDID and the memory map are all its own.
   the framebuffer for a page flip and, when that fails, `memcpy()`s the whole
   frame every frame
   ([framebuffer.cpp](https://android.googlesource.com/platform/hardware/libhardware/+/master/modules/gralloc/framebuffer.cpp)).
-  At 1024x768x32 that is 3.1 MB per frame.
+  At 1024x768x16 that is 1.5 MB per frame.
 - **The kernel in 8.1-r6 has no `sisfb`.** This was checked directly against the
   release: the kernel image (4.19.195-android-x86) has `vesafb` built in and no
   SiS framebuffer driver at all. `uvesafb` exists as a module but needs `v86d`
@@ -54,16 +56,44 @@ VBIOS, the panel's EDID and the memory map are all its own.
 - **Xv cannot be reused.** Xv is an X server extension; Android's display stack
   never talks to it. There is no path from "Linux plays video well on this chip"
   to "Android plays video well on this chip".
+- **768 MB is low-RAM territory**, so the image sets `ro.config.low_ram=true`.
+  That is AOSP's own mode for devices of this size: the activity manager trims
+  and kills background apps much sooner. It changes framework behaviour, which
+  is why it is listed here rather than buried in a property file.
 
 ## What the repack changes
 
 Against the official `android-x86-8.1-r6.iso` (32-bit, sha256
 `f58aed4d1961386ef3974149c9c74af8ddbb4604a7e4f5772a5bf37d780e0eee`):
 
-- **Boot menu**: the default entry boots VESA - `nomodeset vga=792` (1024x768x32)
-  with `DPI=160` and the first-boot setup wizard disabled. Fallback entries for
-  800x600 and for `vga=ask` (list the modes the card actually offers) are kept,
-  and the upstream entries are still there.
+- **Boot menu**: the default entry boots VESA - `nomodeset vga=791`
+  (1024x768x16) with `DPI=160` and the first-boot setup wizard disabled.
+  Fallback entries for 800x600 and for `vga=ask` (list the modes the card
+  actually offers) are kept, and the upstream entries are still there.
+- **Taskbar is the home screen.** Launcher3 is not in the image, so Taskbar is
+  the only activity that declares HOME, and Android starts it directly instead
+  of showing a "choose home app" dialog at boot.
+- **No Google account services.** Play Services, the Play Store, the Google
+  search app, Google Partner Setup, the Google setup wizard and the Google
+  sync adapters are not in the image. Apps that need Play Services will refuse
+  to run; APKs that do not need it sideload normally, and the package installer
+  is still there. Nothing else was removed: the package installer, WebView (the
+  image's only WebView provider), the AOSP location and proxy providers and the
+  platform's ExtServices are all untouched.
+- **Settings that a live image cannot keep.** On the live image `/data` is a
+  tmpfs, so the settings database starts empty on every boot. `/etc/init.sh`
+  therefore applies, once Android is up, on every boot: the three animation
+  scales at 0, auto-rotate off, a cached-process cap, and a quick-settings tile
+  list without airplane mode and battery saver. It writes what it did, and what
+  the settings read back as, to `/data/local/tmp/sis330-boot.log`. The tile
+  change is organisation, not speed: it removes tiles that do nothing on a
+  desktop with no radio.
+- **A "Radeon" boot entry.** If the SiS 330 is ever replaced by an AMD card of
+  that generation (HD 3650 = RV635, HD 4650 = RV730), that entry boots without
+  `nomodeset` and without `vga=`, so the kernel's radeon driver takes the
+  display over and Mesa r600 renders. The image already carries `radeon.ko`, the
+  RV635/RV730 firmware, `gralloc.drm` and `hwcomposer.drm`. With the SiS still
+  in the machine that entry gives a black screen; it is not a fallback.
 - **Resolution comes from the VBIOS, not from this image.** 1024x768 is a
   standard VESA mode and is what the default entry asks for. 1280x800 - the
   panel's own size - is not a standard VESA mode: it is a vendor mode whose
@@ -82,15 +112,15 @@ additions; `system.sfs` keeps the original gzip squashfs format.
 
 ## Why 16-bit and not 32-bit
 
-This was measured on the built image, not assumed. With \`vga=792\` the kernel
+This was measured on the built image, not assumed. With `vga=792` the kernel
 reports:
 
-\`\`\`
+```
 vesafb: mode is 1024x768x24, linelength=3072
 fb0/virtual_size: 1024,768
 fb0/stride: 3072
 fb0/bits_per_pixel: 24
-\`\`\`
+```
 
 24 bits per pixel means a row of 1024 pixels is 3072 bytes. Android's gralloc
 writes 32-bit pixels, 4096 bytes per row. So every row it writes begins 1024
@@ -99,11 +129,19 @@ wraps every fourth row, and the screen shows the picture four times across,
 squeezed into a quarter width each. That is exactly what the first boot tests
 looked like, and it is a geometry bug, not a slow CPU.
 
-\`vga=791\` asks for 16-bit RGB565 instead: 2048 bytes per row, stride matches
-what the framebuffer reports, and the picture is correct. It also halves the
-bytes copied to the screen every frame, which is worth having on one core.
+`vga=791` asks for 16-bit RGB565 instead:
 
-If your card's VBE really does offer 32-bit at 1024x768, the \`32-bit\` menu
+```
+vesafb: mode is 1024x768x16, linelength=2048
+fb0/stride: 2048
+fb0/bits_per_pixel: 16
+```
+
+Stride matches what the framebuffer reports, and the picture is correct. It also
+halves the bytes copied to the screen every frame, which is worth having on one
+core.
+
+If your card's VBE really does offer 32-bit at 1024x768, the `32-bit` menu
 entry will give you a correct picture too and slightly better colour. If it
 gives you four squeezed copies of the screen, that mode is not what it claims -
 go back to the default entry.
@@ -125,11 +163,18 @@ on some boards of this generation.
 
 1. Boot the stick, pick the first menu entry (it is the default after 10 s).
 2. The screen goes through the kernel's VESA mode set, then Android's boot
-   animation. On a 3 GHz Pentium 4 with one core expect **several minutes** to
-   the launcher; the first boot is slower than later ones because the system
-   apps are being compiled.
-3. The launcher comes up in Arabic at 1024x768. On a 1280x800 panel that means
-   the LCD scales the picture; the driver does not.
+   animation. On one Pentium 4 core expect **minutes** to the taskbar, not
+   seconds; the first boot is slower than later ones because the system apps are
+   being compiled.
+3. Taskbar comes up at 1024x768. On a 1280x800 panel that means the LCD scales
+   the picture; the driver does not.
+4. Because `/data` lives in RAM on the live image, every boot is a first boot:
+   the settings in the boot hook are applied again, and the compiled app cache
+   is gone again. Installing to the hard disk is what makes it faster; the
+   `Install` entry does that and the settings hook keeps working there.
+
+If something looks wrong, `/data/local/tmp/sis330-boot.log` records what the
+boot hook set and what the settings read back as.
 
 To get the panel's native 1280x800, if the card offers it:
 
@@ -164,11 +209,11 @@ worth doing on real hardware.
 
 ## Android version
 
-The base image is a table at the top of \`build.sh\`. Switching is one variable:
+The base image is a table at the top of `build.sh`. Switching is one variable:
 
-\`\`\`sh
+```sh
 ANDROID_VERSION=9.0 sudo ./build.sh
-\`\`\`
+```
 
 8.1-r6 is the default and the only one tested. 9.0-r2 is wired in - its own ISO,
 URL and checksum (the project publishes sha1 for that release) - but its system
@@ -182,11 +227,13 @@ sudo apt-get install -y p7zip-full squashfs-tools xorriso e2fsprogs mtools isoli
 sudo ./build.sh          # downloads the official ISO if it is not in the directory
 ```
 
-The script unpacks the official ISO, grows and edits `system.img`, repacks
-`system.sfs`, installs the boot menu, and writes a hybrid ISO to `out/`. The
-GitHub Actions workflow does the same thing and then boots the result in QEMU
-with `-cpu Prescott -m 768`, taking screenshots from the QEMU monitor, so a
-build that does not boot is visible instead of assumed.
+The script unpacks the official ISO, grows and edits `system.img`, patches the
+boot hook into `/etc/init.sh`, removes Launcher3 and the Google account layer,
+repacks `system.sfs`, installs the boot menu, and writes a hybrid ISO to `out/`.
+The GitHub Actions workflow does the same thing and then boots the result in
+QEMU, takes screenshots from the QEMU monitor and asks the guest, over the serial
+console, which activity is resumed and what the settings read back as. A build
+that does not boot is visible instead of assumed.
 
 ## Files
 
@@ -195,7 +242,7 @@ build that does not boot is visible instead of assumed.
 | `build.sh` | the whole repack |
 | `files/isolinux.cfg` | the BIOS boot menu |
 | `files/sis330-build-info.txt` | note copied into `/system/etc` |
-| `scripts/test-vm.sh` | QEMU boot test with screenshots |
+| `scripts/test-vm.sh` | QEMU boot test: screenshots, serial console, interrogation |
 | `docs/HARDWARE-NOTES.md` | what the SiS 330 can and cannot do, with sources |
 | `docs/RELEASE-NOTES.md` | what is in each release |
 
@@ -213,7 +260,18 @@ of their release and does not redistribute it as its own.
 Pentium 4. مفيش تعريف للكارت على أندرويد ومش ممكن يتعمل، فالأندرويد بيرسم
 بالمعالج (SwiftShader) وبيعرض الصورة عن طريق VESA.
 
-اللي اتجرّب: إنها بتقلع وأندرويد بيشتغل جوه QEMU، والصورة بتبقى صح على
-1024x768 بـ16-bit (الـ32-bit كان بيطلع الصورة مكررة أربع مرات لأن الـstride
-مش مطابق). لسه ما وصلتش لشاشة رئيسية سليمة، ولسه مفيش قياس وقت إقلاع.
-اللي لسه: الجهاز الحقيقي نفسه، والفيديو، والصوت. مفيش أي ادعاء إنها سريعة.
+اللي اتغيّر:
+
+- الإقلاع الافتراضي على 1024×768 بـ16 بت (الـ32 بت كان بيطلّع الصورة مكررة
+  أربع مرات لأن الـstride مش مطابق).
+- Taskbar هي الشاشة الرئيسية، وLauncher3 مش موجودة، فمفيش شاشة "اختار تطبيق
+  الصفحة الرئيسية" عند الإقلاع.
+- خدمات جوجل مش موجودة خالص: مفيش Play Store ولا Play Services ولا بحث جوجل.
+  التطبيقات اللي محتاجة خدمات جوجل مش هتشتغل، واللي مش محتاجاها بتتسطّب عادي.
+- إعدادات الشاشة (إيقاف الحركة، إلغاء الدوران، شريط الإعدادات من غير وضع
+  الطيران وتوفير البطارية) بتتظبط تلقائياً كل مرة لأن /data في النسخة الحية
+  بيتمسح مع كل إقلاع.
+- مدخل إقلاع اسمه Radeon لو الكارت اتغيّر لكارت AMD من الجيل ده.
+
+اللي لسه متجرّبش: الجهاز الحقيقي نفسه، والفيديو، والصوت. مفيش أي ادعاء إنها
+سريعة.

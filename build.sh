@@ -131,12 +131,168 @@ add_prop ro.product.locale.region EG
 add_prop persist.sys.timezone Africa/Cairo
 add_prop ro.sf.lcd_density 160
 
+# Low-RAM mode. 768 MB with software rendering is the case AOSP's low-RAM
+# device mode exists for: the activity manager trims and kills background apps
+# much sooner, which is what keeps a single-core machine answering. It changes
+# framework behaviour, so it is listed in the README as a deliberate choice.
+add_prop ro.config.low_ram true
+
+# ---------------------------------------------------------------- boot hook
+# Android-x86 runs '/etc/init.sh bootcomplete' once Android is up. That is the
+# only place settings can be applied on the live image: /data is a tmpfs, so the
+# settings database starts empty on every boot and anything set by hand is gone
+# at the next one.
+log "patching /etc/init.sh with the boot hook"
+debugfs -R "cat /etc/init.sh" "$IMG" > "$WORK/init.sh" 2>/dev/null
+[ -s "$WORK/init.sh" ] || die "could not read /etc/init.sh from the image"
+python3 - "$WORK/init.sh" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+
+hook = '''
+# --- SiS 330 repack -------------------------------------------------------
+# Called from do_bootcomplete(), i.e. once Android is up. Everything written
+# here lands in /data, which on the live image is a tmpfs, so it has to be done
+# again on every boot. The log file is the evidence that it ran and what the
+# settings actually read back as.
+function sis330_boot_complete()
+{
+	log=/data/local/tmp/sis330-boot.log
+	mkdir -p /data/local/tmp
+	{
+		echo "--- sis330 settings, uptime $(cat /proc/uptime)"
+		settings put global window_animation_scale 0
+		settings put global transition_animation_scale 0
+		settings put global animator_duration_scale 0
+		settings put global activity_manager_constants max_cached_processes=4
+		settings put secure sysui_qs_tiles "wifi,cell,bt,dnd,flashlight,rotation"
+		settings put system accelerometer_rotation 0
+		settings put system user_rotation 0
+		cmd package set-home-activity com.farmerbb.taskbar.androidx86/com.farmerbb.taskbar.activity.HomeActivity
+		echo "--- readback"
+		settings get global window_animation_scale
+		settings get global transition_animation_scale
+		settings get global animator_duration_scale
+		settings get global activity_manager_constants
+		settings get secure sysui_qs_tiles
+		settings get system accelerometer_rotation
+		echo "--- done, uptime $(cat /proc/uptime)"
+	} >> $log 2>&1
+}
+
+'''
+
+anchor = '\nPATH=/sbin:/system/bin:/system/xbin\n'
+call = '\tpost_bootcomplete\n}'
+if 'sis330_boot_complete' in s:
+    print('init.sh already patched')
+elif anchor not in s:
+    print('init.sh: PATH anchor not found - NOT patched')
+    sys.exit(1)
+elif call not in s:
+    print('init.sh: post_bootcomplete anchor not found - NOT patched')
+    sys.exit(1)
+else:
+    s = s.replace(anchor, hook + anchor, 1)
+    s = s.replace(call, '\tsis330_boot_complete\n\tpost_bootcomplete\n}', 1)
+    open(p, 'w').write(s)
+    print('init.sh patched')
+PY
+grep -q 'sis330_boot_complete' "$WORK/init.sh" || die "the init.sh hook did not get written"
+
+# ---------------------------------------------------------------- trim
+# Launcher3 goes so Taskbar is the only activity declaring HOME: with exactly
+# one candidate Android starts it directly and the 'choose home app' resolver
+# never appears. The Google account layer goes because the owner of this build
+# asked for it - he sideloads APKs. Nothing else is touched, and in particular
+# these stay: GooglePackageInstaller (the package installer, needed to sideload),
+# WebViewGoogle (the only WebView provider in the image), FusedLocation and
+# ProxyHandler (com.android.location.fused and com.android.proxyhandler, both
+# AOSP), and the Google builds of ExtServices/ExtShared, which are platform
+# components rather than account services.
+log "removing Launcher3 and the Google account layer"
+python3 - "$IMG" "$WORK/remove.cmds" <<'PY'
+import subprocess, sys
+img, cmdfile = sys.argv[1], sys.argv[2]
+targets = [
+    "/priv-app/Launcher3",
+    "/priv-app/GmsCore",
+    "/priv-app/GoogleServicesFramework",
+    "/priv-app/GoogleLoginService",
+    "/priv-app/GoogleOneTimeInitializer",
+    "/priv-app/GoogleBackupTransport",
+    "/priv-app/GoogleFeedback",
+    "/priv-app/GooglePartnerSetup",
+    "/priv-app/Phonesky",
+    "/priv-app/SetupWizard",
+    "/priv-app/Velvet",
+    "/app/GoogleCalendarSyncAdapter",
+    "/app/GoogleContactsSyncAdapter",
+    "/app/GooglePrintRecommendationService",
+]
+
+def listing(path):
+    out = subprocess.run(["debugfs", "-R", "ls -l %s" % path, img],
+                         capture_output=True, text=True).stdout
+    entries = []
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) < 6 or not f[0].isdigit():
+            continue
+        entries.append((f[-1], f[1].startswith("4")))
+    return entries
+
+cmds = []
+
+def walk(path):
+    for name, isdir in listing(path):
+        if name in (".", ".."):
+            continue
+        p = path + "/" + name
+        if isdir:
+            walk(p)
+            cmds.append("rmdir %s" % p)
+        else:
+            cmds.append("rm %s" % p)
+
+present = []
+for t in targets:
+    if listing(t):
+        present.append(t)
+    else:
+        print("not in the image, nothing to remove: %s" % t)
+for t in present:
+    walk(t)
+    cmds.append("rmdir %s" % t)
+
+with open(cmdfile, "w") as f:
+    f.write("\n".join(cmds) + "\n")
+print("removing %d directories with %d debugfs commands" % (len(present), len(cmds)))
+PY
+[ -s "$WORK/remove.cmds" ] || die "no removal commands were generated"
+debugfs -w -f "$WORK/remove.cmds" "$IMG" > "$WORK/remove.log" 2>&1 \
+  || die "debugfs failed while removing apps, see work/remove.log"
+for d in Launcher3 GmsCore GoogleServicesFramework Phonesky SetupWizard Velvet; do
+  debugfs -R "ls /priv-app" "$IMG" 2>/dev/null | tr ' ' '\n' | grep -qx "$d" \
+    && die "$d is still in /priv-app"
+done
+for d in GoogleCalendarSyncAdapter GoogleContactsSyncAdapter GooglePrintRecommendationService; do
+  debugfs -R "ls /app" "$IMG" 2>/dev/null | tr ' ' '\n' | grep -qx "$d" \
+    && die "$d is still in /app"
+done
+
 {
   echo 'rm /build.prop'
   echo "write $WORK/build.prop /build.prop"
   echo 'sif /build.prop mode 0100600'
   echo 'sif /build.prop uid 0'
   echo 'sif /build.prop gid 0'
+  echo 'rm /etc/init.sh'
+  echo "write $WORK/init.sh /etc/init.sh"
+  echo 'sif /etc/init.sh mode 0100644'
+  echo 'sif /etc/init.sh uid 0'
+  echo 'sif /etc/init.sh gid 0'
   echo "write $PWD/files/sis330-build-info.txt /etc/sis330-build-info.txt"
   echo 'sif /etc/sis330-build-info.txt mode 0100644'
   echo 'sif /etc/sis330-build-info.txt uid 0'
@@ -166,6 +322,10 @@ debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.product.locale=ar
   || die "build.prop edit did not land"
 debugfs -R "cat /etc/sis330-build-info.txt" "$IMG" 2>/dev/null | grep -q 'SiS 330' \
   || die "build-info file did not land"
+debugfs -R "cat /etc/init.sh" "$IMG" 2>/dev/null | grep -q 'sis330_boot_complete' \
+  || die "the init.sh hook did not land in the image"
+debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.config.low_ram=true$' \
+  || die "the low_ram property did not land"
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- system.sfs

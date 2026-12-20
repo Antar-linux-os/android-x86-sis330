@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      prescott:
+        description: 'run the one-core (coreduo) boot test that produces the published timing'
+        type: boolean
+        default: true
       publish:
         description: 'publish a GitHub release from this run'
         type: boolean
@@ -29,6 +33,12 @@ jobs:
       - name: Build the repacked ISO
         run: ./build.sh
 
+      - name: What the image no longer contains
+        run: |
+          set -euo pipefail
+          ls -l out/
+          cat out/build-info.txt
+
       - name: Upload the ISO
         uses: actions/upload-artifact@v4
         with:
@@ -36,9 +46,130 @@ jobs:
           path: out/
           retention-days: 14
 
-  # Fast geometry check: boot for two and a half minutes and ask the guest what
-  # the framebuffer actually is, then what Android thinks the display is. Cheap,
-  # and it has to agree before any timing means anything.
+  # Quick answer to "does it boot at all". The standard runners have no
+  # /dev/kvm, so this is TCG on four emulated cores - not the target machine
+  # and not a published number, just an early signal.
+  boot-fast:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
+            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs python3
+
+      - name: Fetch the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: out
+
+      - name: Boot test - four emulated cores, quick check
+        env:
+          MODE: fast
+          SAMPLES: 90
+          INTERVAL: 10
+          MEM: 1024
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
+
+      - name: Print what the guest said
+        if: always()
+        run: |
+          echo "===== timing.txt"
+          cat vm-fast/timing.txt || true
+          echo "===== interrogation.txt"
+          cat vm-fast/interrogation.txt || true
+
+      - name: Upload screenshots, serial log and the interrogation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fast
+          path: |
+            vm-fast/*.png
+            vm-fast/serial.log
+            vm-fast/qemu.log
+            vm-fast/samples.csv
+            vm-fast/timing.txt
+            vm-fast/interrogation.txt
+            vm-fast/screen-settled
+            vm-fast/launcher-reached
+            vm-fast/android-launcher.png
+            vm-fast/logcat.txt
+            vm-fast/getprop.txt
+            vm-fast/inside.txt
+            vm-fast/displays.txt
+          if-no-files-found: warn
+
+  # The target machine, as closely as QEMU can be made to look like it: one
+  # core, SSE3 without SSSE3, 768 MB, no GPU. qemu has no Prescott model, so
+  # this uses coreduo with -smp 1, and every report of the number has to say so.
+  # TCG, so it takes hours. Only run deliberately, because it is what the
+  # published boot time comes from.
+  boot-prescott:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.prescott
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
+            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs python3
+
+      - name: Fetch the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: out
+
+      - name: Boot test - one core, 768 MB, no GPU
+        env:
+          MODE: prescott
+          SAMPLES: 200
+          INTERVAL: 30
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-prescott
+
+      - name: Print what the guest said
+        if: always()
+        run: |
+          echo "===== timing.txt"
+          cat vm-prescott/timing.txt || true
+          echo "===== interrogation.txt"
+          cat vm-prescott/interrogation.txt || true
+
+      - name: Upload screenshots, serial log and the interrogation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-prescott
+          path: |
+            vm-prescott/*.png
+            vm-prescott/serial.log
+            vm-prescott/qemu.log
+            vm-prescott/samples.csv
+            vm-prescott/timing.txt
+            vm-prescott/interrogation.txt
+            vm-prescott/screen-settled
+            vm-prescott/launcher-reached
+            vm-prescott/android-launcher.png
+            vm-prescott/logcat.txt
+            vm-prescott/getprop.txt
+            vm-prescott/inside.txt
+            vm-prescott/displays.txt
+          if-no-files-found: warn
+
+  # Framebuffer geometry, per mode. vga=791 is what ships; vga=792 is kept as
+  # the evidence for why it does not (24 bpp reports a 3072-byte stride while
+  # Android writes 4096, so the picture tiles). A failing leg here is a result,
+  # not a broken build, so it does not fail the run.
   probe:
     needs: build
     runs-on: ubuntu-22.04
@@ -46,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fb: ['vga=792', 'vga=0x348', 'video=vesafb:1024x768-32@60', 'vga=791']
+        fb: ['vga=791', 'vga=792']
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +194,7 @@ jobs:
           path: out
 
       - name: Framebuffer geometry with ${{ matrix.fb }}
+        continue-on-error: true
         env:
           MODE: fast
           SAMPLES: 26
@@ -82,106 +214,6 @@ jobs:
             vm-probe-${{ strategy.job-index }}/*.png
             vm-probe-${{ strategy.job-index }}/timing.txt
             vm-probe-${{ strategy.job-index }}/samples.csv
-          if-no-files-found: warn
-
-  # The target machine, as closely as QEMU can be made to look like it:
-  # one Prescott core, 768 MB, no GPU. TCG, so it is slow - this is the run
-  # whose screenshots and boot time get published.
-  boot-prescott:
-    needs: build
-    runs-on: ubuntu-22.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
-            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs python3
-          sudo apt-get install -y -qq adb || sudo apt-get install -y -qq android-tools-adb
-
-      - name: Fetch the ISO
-        uses: actions/download-artifact@v4
-        with:
-          name: iso
-          path: out
-
-      - name: Boot test - Prescott, 768 MB, no GPU
-        env:
-          MODE: prescott
-          SAMPLES: 200
-          INTERVAL: 30
-        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-prescott
-
-      - name: Upload screenshots, serial log and timing
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: proof-prescott
-          path: |
-            vm-prescott/*.png
-            vm-prescott/serial.log
-            vm-prescott/qemu.log
-            vm-prescott/samples.csv
-            vm-prescott/timing.txt
-            vm-prescott/launcher-reached
-            vm-prescott/boot-completed
-            vm-prescott/android-launcher.png
-            vm-prescott/logcat.txt
-            vm-prescott/getprop.txt
-            vm-prescott/inside.txt
-            vm-prescott/displays.txt
-          if-no-files-found: warn
-
-  # A quick answer to "does the image boot at all", on the host CPU. Not the
-  # target machine and not a published claim - just an early signal.
-  boot-fast:
-    needs: build
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
-            xorriso isolinux syslinux-common syslinux-utils squashfs-tools e2fsprogs python3
-          sudo apt-get install -y -qq adb || sudo apt-get install -y -qq android-tools-adb
-
-      - name: Fetch the ISO
-        uses: actions/download-artifact@v4
-        with:
-          name: iso
-          path: out
-
-      - name: Boot test - host CPU under KVM, quick check
-        env:
-          MODE: fast
-          SAMPLES: 150
-          INTERVAL: 10
-          MEM: 1024
-        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
-
-      - name: Upload screenshots, serial log and timing
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: proof-fast
-          path: |
-            vm-fast/*.png
-            vm-fast/serial.log
-            vm-fast/qemu.log
-            vm-fast/samples.csv
-            vm-fast/timing.txt
-            vm-fast/launcher-reached
-            vm-fast/boot-completed
-            vm-fast/android-launcher.png
-            vm-fast/logcat.txt
-            vm-fast/getprop.txt
-            vm-fast/inside.txt
-            vm-fast/displays.txt
           if-no-files-found: warn
 
   publish:
@@ -208,8 +240,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ ! -f vm/boot-completed ] && [ ! -f vm/launcher-reached ]; then
-            echo "The Prescott boot test never reached a launcher - not publishing."
+          # The one rule that matters: do not publish an image whose boot test
+          # did not name a launcher as the resumed activity.
+          if [ ! -f vm/launcher-reached ]; then
+            echo "The one-core boot test never reached a launcher - not publishing."
+            cat vm/timing.txt || true
+            cat vm/interrogation.txt || true
             exit 1
           fi
           TAG="v$(cat VERSION)"
@@ -219,6 +255,8 @@ jobs:
             out/android-x86-8.1-r6-sis330.iso.sha256 \
             out/build-info.txt \
             vm/*.png \
+            vm/timing.txt \
+            vm/interrogation.txt \
             --target "$GITHUB_SHA" \
             --title "Android-x86 8.1-r6 for SiS 330 / Pentium 4 - $TAG" \
             --notes-file docs/RELEASE-NOTES.md

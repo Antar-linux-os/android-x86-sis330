@@ -84,3 +84,67 @@ with SSSE3 (roughly 2007 and later), which a Prescott does not have.
 If you have this hardware and run it, a measurement of `top`, of the frame rate
 in a 480p file, and of the time from boot to launcher would be the most useful
 thing anyone could add to this repository.
+
+## 7. Why the home screen is Taskbar and not Launcher3
+
+Android-x86 8.1-r6 ships two activities that declare `android.intent.category.HOME`:
+Launcher3 and Taskbar (`com.farmerbb.taskbar.androidx86`, a build of
+farmerbb's Taskbar for Android-x86). With two candidates and no stored default,
+the first boot lands in `android/com.android.internal.app.ResolverActivity`, the
+"choose home app" dialog, and stays there until somebody picks one. On the live
+image nothing can be stored, because `/data` is a tmpfs and every boot starts
+with an empty settings database, so that dialog would come back on every single
+boot.
+
+Two things follow from that:
+
+- Launcher3 is removed from the image. With exactly one HOME activity the
+  framework starts it directly; no dialog, nothing to store.
+- `/etc/init.sh` calls `cmd package set-home-activity` for Taskbar at boot
+  anyway, as a belt-and-braces measure that also covers an installed system.
+
+The observed failure that led here is in the repository's history: the screen
+settled at 643 s on the resolver with a SystemUI "isn't responding" dialog over
+it, and a pixel-only heuristic called that a launcher.
+
+## 8. Why Google services are not in the image
+
+The base image carries the Google account layer: GmsCore, GoogleServicesFramework,
+GoogleLoginService, GoogleBackupTransport, GoogleFeedback, GooglePartnerSetup,
+Phonesky (Play Store), SetupWizard, Velvet (search) and two sync adapters. On one
+Prescott core with 768 MB, Play Services alone is a large part of the first-boot
+load, and none of it works usefully without a Google account.
+
+They are removed. What deliberately stays:
+
+| kept | why |
+|---|---|
+| `GooglePackageInstaller` (`com.android.packageinstaller`) | it is the package installer; without it nothing can be sideloaded |
+| `WebViewGoogle` (`com.google.android.webview`) | it is the only WebView provider in the image |
+| `FusedLocation` (`com.android.location.fused`) | AOSP, not Google |
+| `ProxyHandler` (`com.android.proxyhandler`) | AOSP, not Google |
+| `GoogleExtServices` / `GoogleExtShared` | Google builds of platform components, not account services |
+
+Apps that require Play Services will refuse to run. That is a stated
+consequence, not a bug.
+
+## 9. Why the settings need a boot hook
+
+`ro.sf.lcd_density` and `ro.config.low_ram` live in `build.prop`, which is on
+the read-only system image and applies on every boot by itself. Everything in
+`Settings.Global`, `Settings.Secure` and `Settings.System` does not: those rows
+live in `/data/data/com.android.providers.settings/databases/settings.db`, and on
+the live image `/data` is a tmpfs. A value set by hand is gone at the next boot.
+
+Android-x86 runs `/etc/init.sh bootcomplete` once Android reports boot complete,
+so the repack appends a `sis330_boot_complete` function to that script and calls
+it from `do_bootcomplete`. It writes each command's result and the read-back
+values to `/data/local/tmp/sis330-boot.log`, which is also the only place the
+guest's own uptime at boot-complete is recorded.
+
+The "background process limit" that Developer options offers is not reachable
+from a shell on 8.1: the switch calls `ActivityManager.setProcessLimit()`
+through binder and there is no `cmd`/`am` equivalent. What the hook sets instead
+is `activity_manager_constants` with `max_cached_processes=4`, which the activity
+manager does read and does apply, plus `ro.config.low_ram` for the wider
+behaviour.

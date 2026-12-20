@@ -182,7 +182,7 @@ booted() {
 for _ in $(seq 1 30); do [ -S /tmp/mon.sock ] && break; sleep 1; done
 
 echo "t,mean,md5,stable" > "$OUT/samples.csv"
-prev=""; stable=0; first_lit=""; launcher_at=""; booted_at=""
+prev=""; stable=0; first_lit=""; settled_at=""; booted_at=""
 for i in $(seq 1 "$SAMPLES"); do
   sleep "$INTERVAL"
   ppm=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
@@ -227,12 +227,15 @@ for i in $(seq 1 "$SAMPLES"); do
       break
     fi
   fi
-  # the launcher: something bright that has stopped changing
-  if [ -z "$launcher_at" ] && [ "$i" -ge "$MIN_SAMPLES" ] && [ "$stable" -ge "$STABLE_NEEDED" ]; then
+  # the screen: something bright that has stopped changing. This is a hint that
+  # the UI has settled, NOT proof of a launcher - an ANR dialog over a blank
+  # screen is just as stable. The launcher claim comes from the guest itself,
+  # below, when it names the resumed activity.
+  if [ -z "$settled_at" ] && [ "$i" -ge "$MIN_SAMPLES" ] && [ "$stable" -ge "$STABLE_NEEDED" ]; then
     if awk -v m="$mean" 'BEGIN{exit !(m > 0.02)}'; then
-      launcher_at="$now"
+      settled_at="$now"
       echo "screen settled on something non-black at +${now}s (sample $i)"
-      echo "$now" > "$OUT/launcher-reached"
+      echo "$now" > "$OUT/screen-settled"
       break
     fi
   fi
@@ -250,27 +253,67 @@ if [ -S "$OUT/serial.sock" ]; then
   sleep 3
   ser_send "for f in name virtual_size stride bits_per_pixel modes state; do echo -n \"fb0/\$f: \"; cat /sys/class/graphics/fb0/\$f 2>/dev/null || echo missing; done"
   sleep 6
-  ser_send "dmesg | grep -iE 'vesa|fb0|simple-framebuffer|Console: switching' | tail -20"
+  ser_send "dmesg | grep -iE 'vesa|fb0|Console: switching' | tail -20"
   sleep 6
-  ser_send "getprop sys.boot_completed"
+  ser_send "echo SISBEGIN"
+  sleep 2
+  # the boot hook writes its own uptime stamps. This is the guest's own measure
+  # of when Android came up, so it does not depend on the emulated clock speed
+  # the way a host-side stopwatch does.
+  ser_send "cat /data/local/tmp/sis330-boot.log"
+  sleep 5
+  ser_send "getprop ro.config.low_ram"
+  sleep 3
+  ser_send "dumpsys activity activities | grep -m2 mResumedActivity"
+  sleep 8
+  ser_send "dumpsys activity settings | grep -iE 'lowram|max_cached'"
+  sleep 8
+  ser_send "ls /data/anr"
+  sleep 4
+  ser_send "head -c 3000 /data/anr/traces.txt"
+  sleep 6
+  ser_send "pm list packages | wc -l"
+  sleep 5
+  ser_send "logcat -d -b all | grep -iE 'ANR in|FATAL EXCEPTION' | tail -20"
+  sleep 12
+  ser_send "ps -A 2>/dev/null | grep -iE 'systemui|taskbar|launcher'"
   sleep 5
   ser_send "getprop init.svc.bootanim"
   sleep 3
-  ser_send "logcat -d -t 500 > /dev/ttyS0 2>&1"
-  sleep 25
-  ser_send "dumpsys activity activities 2>/dev/null | head -40"
-  sleep 10
-  ser_send "ps -A 2>/dev/null | grep -iE 'systemui|surfaceflinger|zygote|taskbar'"
-  sleep 8
   ser_send "wm size; wm density"
   sleep 6
-  ser_send "dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'Display|visible|refresh|size' | head -20"
+  ser_send "dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'Display|refresh' | head -10"
   sleep 8
-  ser_send "input keyevent 4"
-  sleep 4
+  ser_send "echo SISEND"
+  sleep 3
   mon "screendump $OUT/after-back.ppm"
   sleep 1
   [ -f "$OUT/after-back.ppm" ] && convert "$OUT/after-back.ppm" "$OUT/after-back.png" 2>/dev/null || true
+
+  # cut the interrogation out of serial.log so it can be read as one block
+  python3 - "$OUT/serial.log" "$OUT/interrogation.txt" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+text = open(src, "rb").read().decode("utf-8", "replace")
+start = text.rfind("SISBEGIN")
+end = text.rfind("SISEND")
+if start >= 0 and end > start:
+    open(dst, "w").write(text[start:end])
+    print("interrogation: %d bytes" % (end - start))
+else:
+    open(dst, "w").write("")
+    print("interrogation: markers not found, see serial.log")
+PY
+  # a launcher only counts when Android itself says a launcher is the resumed
+  # activity. The old rule - "the picture is bright and stopped changing" - was
+  # satisfied by the choose-home dialog sitting over an ANR, which is how a
+  # screenshot of a stuck system got reported as a launcher.
+  if grep -qiE 'mResumedActivity.*(taskbar|launcher)' "$OUT/interrogation.txt" 2>/dev/null; then
+    cp "$OUT/interrogation.txt" "$OUT/launcher-reached"
+    echo "=== the resumed activity is a launcher - see interrogation.txt"
+  else
+    echo "=== no launcher is the resumed activity - see interrogation.txt"
+  fi
 fi
 
 # one last look inside, even if Android never reported boot_completed
@@ -298,7 +341,7 @@ rm -f "$OUT"/*.ppm
   echo "interval: ${INTERVAL}s"
   echo "total test time: ${TOTAL}s"
   echo "first non-black frame: ${first_lit:-none}"
-  echo "launcher detected: ${launcher_at:-no}"
+  echo "screen settled: ${settled_at:-no}"
   echo "android sys.boot_completed: ${booted_at:-no}"
 } > "$OUT/timing.txt"
 cat "$OUT/timing.txt"
