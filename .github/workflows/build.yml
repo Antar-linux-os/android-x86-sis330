@@ -102,6 +102,8 @@ jobs:
             vm-fast/screen-settled
             vm-fast/launcher-reached
             vm-fast/android-launcher.png
+            vm-fast/files.png
+            vm-fast/files2.png
             vm-fast/logcat.txt
             vm-fast/getprop.txt
             vm-fast/inside.txt
@@ -163,6 +165,8 @@ jobs:
             vm-prescott/screen-settled
             vm-prescott/launcher-reached
             vm-prescott/android-launcher.png
+            vm-prescott/files.png
+            vm-prescott/files2.png
             vm-prescott/logcat.txt
             vm-prescott/getprop.txt
             vm-prescott/inside.txt

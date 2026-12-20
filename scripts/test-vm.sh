@@ -284,6 +284,22 @@ if [ -S "$OUT/serial.sock" ]; then
   sleep 6
   ser_send "dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'Display|refresh' | head -10"
   sleep 8
+  # The system file manager, so there is a frame of Android's own UI beyond the
+  # launcher. DocumentsUI is in this image as /priv-app/DocumentsUI; if the
+  # activity name is wrong the am output says so and the frame shows whatever
+  # was there before, which is why both attempts are logged.
+  ser_send "am start -n com.android.documentsui/.files.FilesActivity"
+  sleep 14
+  mon "screendump $OUT/files.ppm"
+  sleep 1
+  [ -f "$OUT/files.ppm" ] && convert "$OUT/files.ppm" "$OUT/files.png" 2>/dev/null || true
+  ser_send "dumpsys activity activities | grep -m1 mResumedActivity"
+  sleep 8
+  ser_send "am start -a android.intent.action.VIEW -d file:///sdcard"
+  sleep 12
+  mon "screendump $OUT/files2.ppm"
+  sleep 1
+  [ -f "$OUT/files2.ppm" ] && convert "$OUT/files2.ppm" "$OUT/files2.png" 2>/dev/null || true
   ser_send "echo SISEND"
   sleep 3
   mon "screendump $OUT/after-back.ppm"
