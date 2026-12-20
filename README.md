@@ -31,32 +31,33 @@ nobody has finished, not a promise that it can be.
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
 | Sound, suspend, Wi-Fi, install to disk on that machine | **no - untested** |
 
-### Known issue: the "System UI isn't responding" dialog
+### The "System UI isn't responding" dialog, and what was done about it
 
-On this emulated CPU, Android's activity manager times out while SystemUI is
-starting its services, and shows its standard "isn't responding" dialog about a
-minute after boot. The dropbox entry names the service:
+Earlier builds of this image showed Android's standard "isn't responding" dialog
+about a minute after boot, and it took focus, so nothing else on the desktop
+accepted a click until it was dismissed. The dropbox entry named the service:
 
 ```
-Subject: executing service com.android.systemui/.SystemUIService
+Subject: executing service com.android.systemui/.keyguard.KeyguardService
 ```
 
-(Before the keyguard was turned off in this build it named
-`com.android.systemui/.keyguard.KeyguardService`; disabling that service did not
-remove the timeout, it moved it to the next one, so the keyguard is off but the
-dialog is not fixed.) It is a service-start timeout, not a crash: SystemUI stays
-alive, the taskbar and the desktop behind the dialog keep working, and the
-dialog can be dismissed with "wait" (انتظار).
+That is a service-start timeout, not a crash: SystemUI stayed alive and the
+desktop behind the dialog worked. Force-disabling that one service did not help
+(it only moved the timeout to `com.android.systemui/.SystemUIService`), so that
+is not what this build does. This build turns the lock screen off instead
+(`settings put secure lockscreen.disabled 1`), which means the keyguard service
+is never started, which means there is nothing to time out.
 
-It comes back while the timeout keeps firing, so the boot hook dismisses it
-every 20 seconds for the first ten minutes after boot, and the image sets
-`hide_error_dialogs=1` as well. That is a workaround for a slow machine, not a
-fix at the root, and the timeout is still recorded in `logcat`, in `/data/anr/`
-and in the dropbox.
+In the boot test for this build there was no ANR at all: `/data/anr` was empty,
+`mCurrentFocus` was Taskbar's own home window rather than a dialog window, and
+the dismissal watcher logged zero dismissals across a 21-minute run, where the
+previous build logged three in 26 minutes. That is one run under emulation. It is
+not proof about the real machine.
 
-Whether it happens on the real 2.8 GHz Prescott is **unknown**: nothing here has
-been run on that machine. The emulated core reports about 4600 BogoMIPS against
-roughly 5600 for a real Prescott, but a delay loop is not a benchmark.
+The older mitigation is still in the image as a safety net: `hide_error_dialogs=1`,
+and the boot hook dismisses any "isn't responding" dialog every 20 seconds for
+the first ten minutes after boot. If one does appear, the timeout is still
+recorded in `logcat`, in `/data/anr/` and in the dropbox.
 
 ## Why it is built this way
 

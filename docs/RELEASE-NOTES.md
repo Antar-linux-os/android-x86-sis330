@@ -49,18 +49,21 @@ GHz, but a delay-loop calibration is not a benchmark, and the memory subsystem
 and the AGP path on the real machine are nothing like the host's, so the number
 below is a guide and not a promise.
 
-### Known issue: the SystemUI "isn't responding" dialog
+### The SystemUI "isn't responding" dialog
 
-About a minute after boot, Android's activity manager times out while SystemUI
-starts its services and shows its "isn't responding" dialog. The dropbox entry
-names the service: `Subject: executing service
-com.android.systemui/.SystemUIService`. It is a service-start timeout on a slow
-CPU, not a crash: SystemUI stays alive, the taskbar and the desktop behind the
-dialog keep working, and "wait" (انتظار) dismisses it. It returns while the
-timeout keeps firing, so the boot hook dismisses it every 20 seconds for the
-first ten minutes, and `hide_error_dialogs=1` is set as well. Not fixed at the
-root; the timeout is still recorded in `logcat`, `/data/anr/` and the dropbox.
-Unknown whether it happens on real hardware.
+Earlier builds showed Android's "isn't responding" dialog about a minute after
+boot, and it took focus so the desktop was not clickable until it was dismissed.
+The dropbox named the service: `Subject: executing service
+com.android.systemui/.keyguard.KeyguardService`, a service-start timeout, not a
+crash.
+
+This build turns the lock screen off (`lockscreen.disabled=1`), so the keyguard
+service is never started and there is nothing to time out. In the boot test for
+this build there was no ANR at all: `/data/anr` was empty and `mCurrentFocus` was
+Taskbar's home window, not a dialog. One run, under emulation; not a claim about
+real hardware. `hide_error_dialogs=1` and a dismissal watcher remain in the image
+as a safety net, and any timeout that does happen is still recorded in `logcat`,
+`/data/anr/` and the dropbox.
 
 ### Not tested
 
