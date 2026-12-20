@@ -12,8 +12,11 @@ Changes in this repack
     card is ever replaced; the image carries radeon.ko, the RV635/RV730
     firmware, Mesa r600, gralloc.drm and hwcomposer.drm.
   - default locale ar-EG (Arabic, Egypt), timezone Africa/Cairo
-  - Taskbar is the home screen; Launcher3 is not in this image, so there is no
-    "choose home app" dialog at boot
+  - Taskbar is asked for as the default home by /etc/init.sh; Launcher3 is still
+    in the image. If the request takes effect there is no "choose home app"
+    dialog; if it does not, the dialog appears once and the choice is only
+    remembered on an installed system, because /data is a tmpfs on the live
+    image.
   - Google account services are not in this image: no Play Store, no Play
     Services, no Google search, no Google setup wizard. Apps that require Play
     Services will refuse to run; sideloaded APKs that do not need it will.

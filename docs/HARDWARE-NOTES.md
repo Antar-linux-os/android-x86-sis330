@@ -85,25 +85,32 @@ If you have this hardware and run it, a measurement of `top`, of the frame rate
 in a 480p file, and of the time from boot to launcher would be the most useful
 thing anyone could add to this repository.
 
-## 7. Why the home screen is Taskbar and not Launcher3
+## 7. Why Taskbar is asked for as home, and Launcher3 stays
 
 Android-x86 8.1-r6 ships two activities that declare `android.intent.category.HOME`:
-Launcher3 and Taskbar (`com.farmerbb.taskbar.androidx86`, a build of
-farmerbb's Taskbar for Android-x86). With two candidates and no stored default,
-the first boot lands in `android/com.android.internal.app.ResolverActivity`, the
-"choose home app" dialog, and stays there until somebody picks one. On the live
-image nothing can be stored, because `/data` is a tmpfs and every boot starts
-with an empty settings database, so that dialog would come back on every single
-boot.
+Launcher3 and Taskbar (`com.farmerbb.taskbar.androidx86`, a build of farmerbb's
+Taskbar for Android-x86). With two candidates and no stored default, the first
+boot lands in `android/com.android.internal.app.ResolverActivity`, the "choose
+home app" dialog, and stays there until somebody picks one.
 
-Two things follow from that:
+The obvious fix is to delete one of them. The owner of this build asked for
+Launcher3 to be kept, so the repack asks for Taskbar as the default instead:
+`/etc/init.sh` runs
 
-- Launcher3 is removed from the image. With exactly one HOME activity the
-  framework starts it directly; no dialog, nothing to store.
-- `/etc/init.sh` calls `cmd package set-home-activity` for Taskbar at boot
-  anyway, as a belt-and-braces measure that also covers an installed system.
+    cmd package set-home-activity com.farmerbb.taskbar.androidx86/com.farmerbb.taskbar.activity.HomeActivity
 
-The observed failure that led here is in the repository's history: the screen
+at every boot, and logs the exit status plus the result of
+`cmd package resolve-activity` for the HOME intent to
+`/data/local/tmp/sis330-boot.log`. That command does exist in this build
+(`PackageManagerShellCommand` in `services.jar` carries `set-home-activity`), but
+existing is not the same as taking effect, so the boot test reads the log back
+and the release notes report which happened.
+
+What this cannot fix: on the live image `/data` is a tmpfs, so whatever is
+stored about a default home is gone at the next boot. A choice made by hand in
+the dialog is remembered only on an installed system.
+
+The observed failure that started this is in the repository's history: the screen
 settled at 643 s on the resolver with a SystemUI "isn't responding" dialog over
 it, and a pixel-only heuristic called that a launcher.
 

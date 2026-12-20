@@ -20,7 +20,7 @@ slow one - is worth having for anyone with the same chipset.
 | Builds from the official ISO, reproducibly, on GitHub Actions | yes |
 | Kernel boots, Android userspace starts, VESA framebuffer works | yes (QEMU) |
 | Correct picture at 1024x768, not tiled | yes, with a 16-bit framebuffer - see "Why 16-bit" |
-| Taskbar starts as the home screen, with no "choose home app" dialog | see the release notes for the build you downloaded |
+| Taskbar comes up as the home screen | see the release notes for the build you downloaded; the boot hook asks for it and logs the result |
 | Boot time on one core | see the release notes - every number is measured, and every number carries the coreduo caveat below |
 | Boots on real SiS 330 hardware | **no - untested.** The author has the machine but no result has been recorded yet |
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
@@ -70,9 +70,13 @@ Against the official `android-x86-8.1-r6.iso` (32-bit, sha256
   (1024x768x16) with `DPI=160` and the first-boot setup wizard disabled.
   Fallback entries for 800x600 and for `vga=ask` (list the modes the card
   actually offers) are kept, and the upstream entries are still there.
-- **Taskbar is the home screen.** Launcher3 is not in the image, so Taskbar is
-  the only activity that declares HOME, and Android starts it directly instead
-  of showing a "choose home app" dialog at boot.
+- **Taskbar is asked for as the default home.** `/etc/init.sh` calls
+  `cmd package set-home-activity` for Taskbar at boot, on every boot. Launcher3
+  is still in the image, so if that call takes effect the "choose home app"
+  dialog never appears; if it does not, the dialog appears and Taskbar has to be
+  picked. The release notes say which of the two happened in the tested build.
+  A choice made by hand is remembered on an installed system; on the live image
+  `/data` is a tmpfs, so it is not remembered across boots.
 - **No Google account services.** Play Services, the Play Store, the Google
   search app, Google Partner Setup, the Google setup wizard and the Google
   sync adapters are not in the image. Apps that need Play Services will refuse
@@ -228,7 +232,7 @@ sudo ./build.sh          # downloads the official ISO if it is not in the direct
 ```
 
 The script unpacks the official ISO, grows and edits `system.img`, patches the
-boot hook into `/etc/init.sh`, removes Launcher3 and the Google account layer,
+boot hook into `/etc/init.sh`, removes the Google account layer,
 repacks `system.sfs`, installs the boot menu, and writes a hybrid ISO to `out/`.
 The GitHub Actions workflow does the same thing and then boots the result in
 QEMU, takes screenshots from the QEMU monitor and asks the guest, over the serial

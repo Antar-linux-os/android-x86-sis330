@@ -170,6 +170,8 @@ function sis330_boot_complete()
 		settings put system accelerometer_rotation 0
 		settings put system user_rotation 0
 		cmd package set-home-activity com.farmerbb.taskbar.androidx86/com.farmerbb.taskbar.activity.HomeActivity
+		echo "set-home-activity rc=$?"
+		cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
 		echo "--- readback"
 		settings get global window_animation_scale
 		settings get global transition_animation_scale
@@ -202,21 +204,20 @@ PY
 grep -q 'sis330_boot_complete' "$WORK/init.sh" || die "the init.sh hook did not get written"
 
 # ---------------------------------------------------------------- trim
-# Launcher3 goes so Taskbar is the only activity declaring HOME: with exactly
-# one candidate Android starts it directly and the 'choose home app' resolver
-# never appears. The Google account layer goes because the owner of this build
-# asked for it - he sideloads APKs. Nothing else is touched, and in particular
-# these stay: GooglePackageInstaller (the package installer, needed to sideload),
+# The Google account layer goes because the owner of this build asked for it -
+# he sideloads APKs. Nothing else is touched, and in particular these stay:
+# Launcher3 (kept on purpose: the owner reversed on removing it, so the boot
+# hook asks for Taskbar as default home instead - see /etc/init.sh),
+# GooglePackageInstaller (the package installer, needed to sideload),
 # WebViewGoogle (the only WebView provider in the image), FusedLocation and
 # ProxyHandler (com.android.location.fused and com.android.proxyhandler, both
 # AOSP), and the Google builds of ExtServices/ExtShared, which are platform
 # components rather than account services.
-log "removing Launcher3 and the Google account layer"
+log "removing the Google account layer"
 python3 - "$IMG" "$WORK/remove.cmds" <<'PY'
 import subprocess, sys
 img, cmdfile = sys.argv[1], sys.argv[2]
 targets = [
-    "/priv-app/Launcher3",
     "/priv-app/GmsCore",
     "/priv-app/GoogleServicesFramework",
     "/priv-app/GoogleLoginService",
@@ -273,10 +274,13 @@ PY
 [ -s "$WORK/remove.cmds" ] || die "no removal commands were generated"
 debugfs -w -f "$WORK/remove.cmds" "$IMG" > "$WORK/remove.log" 2>&1 \
   || die "debugfs failed while removing apps, see work/remove.log"
-for d in Launcher3 GmsCore GoogleServicesFramework Phonesky SetupWizard Velvet; do
+for d in GmsCore GoogleServicesFramework Phonesky SetupWizard Velvet; do
   debugfs -R "ls /priv-app" "$IMG" 2>/dev/null | tr ' ' '\n' | grep -qx "$d" \
     && die "$d is still in /priv-app"
 done
+# Launcher3 must still be there: it is the second HOME activity on purpose.
+debugfs -R "ls /priv-app" "$IMG" 2>/dev/null | tr ' ' '\n' | grep -qx Launcher3 \
+  || die "Launcher3 is missing from /priv-app"
 for d in GoogleCalendarSyncAdapter GoogleContactsSyncAdapter GooglePrintRecommendationService; do
   debugfs -R "ls /app" "$IMG" 2>/dev/null | tr ' ' '\n' | grep -qx "$d" \
     && die "$d is still in /app"

@@ -12,8 +12,9 @@ renders with SwiftShader on the CPU and presents through a VESA framebuffer at
 - Default boot entry: VESA, `nomodeset vga=791` (1024x768x16), `DPI=160`,
   setup wizard disabled. Fallbacks: 800x600, `vga=ask`, the 32-bit entry, and
   the upstream entries.
-- **Taskbar is the home screen.** Launcher3 is removed, so there is no "choose
-  home app" dialog at boot.
+- **Taskbar is asked for as the default home** by `/etc/init.sh`, on every boot.
+  Launcher3 is still in the image; the boot hook logs whether the request took
+  effect (see "Tested" below).
 - **Google account services are not in the image**: no Play Services, no Play
   Store, no Google search, no Google setup wizard, no sync adapters. Apps that
   need Play Services will refuse to run. Sideloaded APKs that do not need it
