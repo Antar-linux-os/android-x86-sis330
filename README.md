@@ -15,10 +15,15 @@ slow one - is worth having for anyone with the same chipset.
 
 ## What was tested, and what was not
 
+**Status: the image builds, and the boot test has not passed yet.** Until the
+release notes say otherwise, nothing here claims that this image boots - not on
+the author's machine and not on any machine.
+
 | | |
 |---|---|
-| Booted in QEMU as a Pentium 4 Prescott, 768 MB, plain VGA, no GPU | yes - see the screenshots attached to the release |
-| Reaches the Android launcher, Arabic, 1024x768 | yes (QEMU) |
+| Builds from the official ISO, reproducibly, on GitHub Actions | yes |
+| Booted in QEMU as a Pentium 4 Prescott, 768 MB, plain VGA, no GPU | **not yet** - the first build that completes a boot test is published with its screenshots and its boot time |
+| Reaches the Android launcher, Arabic | **not yet** (same run) |
 | Boots on real SiS 330 hardware | **no - untested.** The author has the machine but no result has been recorded yet |
 | Video playback on real hardware | **no - untested.** See "Video" below for what to expect |
 | Sound, suspend, Wi-Fi, install to disk on that machine | **no - untested** |

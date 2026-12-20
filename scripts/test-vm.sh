@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
 #
-# Boot the built ISO in QEMU configured to look like the target machine:
-# a single-core Pentium 4 Prescott (SSE3, no SSSE3), 768 MB RAM, a plain VGA
-# adapter with no 3D.
+# Boot the built ISO in QEMU and record what happens, as evidence.
+#
+#   scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
+#
+# MODE=prescott (default) emulates the target machine as closely as QEMU can:
+# one Pentium 4 Prescott core (SSE3, no SSSE3), 768 MB RAM, a plain VGA adapter
+# with no 3D. That is TCG - a software CPU - so it is far slower than the real
+# 3 GHz chip; the BogoMIPS the guest prints is the honest scale factor.
+#
+# MODE=fast uses KVM with the host CPU, for a quick answer to "does it boot at
+# all" without waiting an hour. It is not the target machine.
 #
 # It boots a debug copy of the ISO - same boot path, but with a serial console
-# and without 'quiet' - so that a freeze leaves its last kernel line behind in
-# serial.log, and takes a screenshot every INTERVAL seconds so the moment the
-# launcher appears can be timed instead of guessed.
-#
-# usage: scripts/test-vm.sh out/<iso> [outdir]
+# and without 'quiet' - so a freeze leaves its last kernel line in serial.log.
+# It screenshots every INTERVAL seconds and stops when the screen has settled
+# on something that is not black, which is what the launcher looks like.
 #
 set -euo pipefail
 
 ISO="${1:?usage: test-vm.sh <iso> [outdir]}"
 OUT="${2:-vm}"
-SAMPLES="${SAMPLES:-80}"
-INTERVAL="${INTERVAL:-15}"
+MODE="${MODE:-prescott}"
+SAMPLES="${SAMPLES:-120}"
+INTERVAL="${INTERVAL:-30}"
+MEM="${MEM:-768}"
+STABLE_NEEDED="${STABLE_NEEDED:-6}"
+MIN_SAMPLES="${MIN_SAMPLES:-6}"
 
 mkdir -p "$OUT"
 
@@ -26,16 +36,16 @@ DBG="$OUT/debug"
 rm -rf "$DBG"
 mkdir -p "$DBG"
 7z x -y -o"$DBG/tree" "$ISO" >/dev/null
-rm -rf "$DBG/tree/[BOOT]"
+rm -rf "$DBG/tree/[[]BOOT]"
 
-python3 - "$DBG/tree/isolinux/isolinux.cfg" <<'PY'
+CFG="$(find "$DBG/tree" -maxdepth 3 -name isolinux.cfg | head -1)"
+[ -n "$CFG" ] || { echo "no isolinux.cfg in the extracted test ISO"; exit 1; }
+python3 - "$CFG" <<'PY'
 import re, sys
 p = sys.argv[1]
 s = open(p).read()
 s = s.replace(' quiet ', ' ').replace(' quiet\n', '\n')
-s = re.sub(r'^(\s*append .*)$',
-           lambda m: m.group(1) + ' console=ttyS0,115200',
-           s, flags=re.M)
+s = re.sub(r'^(\s*append .*)$', lambda m: m.group(1) + ' console=ttyS0,115200', s, flags=re.M)
 open(p, 'w').write(s)
 print('boot entries now log to ttyS0')
 PY
@@ -44,14 +54,28 @@ ISOHDPFX="$(ls /usr/lib/ISOLINUX/isohdpfx.bin /usr/lib/syslinux/mbr/isohdpfx.bin
 [ -n "$ISOHDPFX" ] || { echo "isohdpfx.bin not found"; exit 1; }
 
 xorriso -as mkisofs \
-	-o "$DBG/test.iso" -V TESTONLY \
-	-J -joliet-long -R -l -D \
-	-b isolinux/isolinux.bin -c isolinux/boot.cat \
-	-no-emul-boot -boot-load-size 4 -boot-info-table \
-	-isohybrid-mbr "$ISOHDPFX" \
-	-eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \
-	-isohybrid-gpt-basdat \
-	"$DBG/tree" >/dev/null 2>&1
+  -o "$DBG/test.iso" -V TESTONLY \
+  -J -joliet-long -R -l -D \
+  -b isolinux/isolinux.bin -c isolinux/boot.cat \
+  -no-emul-boot -boot-load-size 4 -boot-info-table \
+  -isohybrid-mbr "$ISOHDPFX" \
+  -eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \
+  -isohybrid-gpt-basdat \
+  "$DBG/tree" >/dev/null 2>&1
+
+# ---------------------------------------------------------------- cpu / accel
+ACCEL=(-accel tcg -cpu Prescott -smp 1)
+if [ "$MODE" = "fast" ]; then
+  if [ -w /dev/kvm ]; then
+    ACCEL=(-accel kvm -cpu host -smp 2)
+    echo "=== MODE=fast: KVM with the host CPU (NOT the target machine)"
+  else
+    ACCEL=(-accel tcg -cpu qemu32 -smp 1)
+    echo "=== MODE=fast: no /dev/kvm, falling back to TCG qemu32"
+  fi
+else
+  echo "=== MODE=prescott: TCG, one Pentium 4 Prescott core, ${MEM} MB"
+fi
 
 # ---------------------------------------------------------------- boot
 echo "=== booting $DBG/test.iso"
@@ -59,49 +83,78 @@ rm -f /tmp/mon.sock
 START=$(date +%s)
 
 qemu-system-i386 \
-	-m 768 -cpu Prescott -smp 1 \
-	-cdrom "$DBG/test.iso" -boot d -vga std \
-	-display none -no-reboot \
-	-monitor unix:/tmp/mon.sock,server,nowait \
-	-serial file:"$OUT/serial.log" \
-	>"$OUT/qemu.log" 2>&1 &
+  -m "$MEM" "${ACCEL[@]}" \
+  -cdrom "$DBG/test.iso" -boot d -vga std \
+  -display none -no-reboot \
+  -monitor unix:/tmp/mon.sock,server,nowait \
+  -serial file:"$OUT/serial.log" \
+  >"$OUT/qemu.log" 2>&1 &
 QPID=$!
 trap 'kill "$QPID" 2>/dev/null || true' EXIT
 
 mon() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon.sock >/dev/null 2>&1 || true; }
-for _ in $(seq 1 20); do [ -S /tmp/mon.sock ] && break; sleep 1; done
+for _ in $(seq 1 30); do [ -S /tmp/mon.sock ] && break; sleep 1; done
 
-prev=""
-stable=0
+echo "t,mean,md5,stable" > "$OUT/samples.csv"
+prev=""; stable=0; first_lit=""; launcher_at=""
 for i in $(seq 1 "$SAMPLES"); do
-	sleep "$INTERVAL"
-	shot=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
-	mon "screendump $shot"
-	if [ -f "$shot" ]; then
-		now=$(( $(date +%s) - START ))
-		sum=$(md5sum "$shot" | cut -d' ' -f1)
-		if [ "$sum" = "$prev" ]; then stable=$((stable + 1)); else stable=0; fi
-		prev="$sum"
-		echo "t=+${now}s sample $i $sum stable=$stable"
-		if [ "$stable" -ge 8 ] && [ "$i" -ge 12 ]; then
-			echo "screen unchanged for 8 samples; stopping at +${now}s"
-			break
-		fi
-	fi
+  sleep "$INTERVAL"
+  ppm=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
+  mon "screendump $ppm"
+  if [ ! -f "$ppm" ]; then
+    echo "t=+$(( $(date +%s) - START ))s sample $i: screendump failed"
+    continue
+  fi
+  now=$(( $(date +%s) - START ))
+  sum=$(md5sum "$ppm" | cut -d' ' -f1)
+  mean=$(identify -format '%[fx:mean]' "$ppm" 2>/dev/null || echo 0)
+  if [ "$sum" = "$prev" ]; then stable=$((stable + 1)); else stable=0; fi
+  prev="$sum"
+  echo "$now,$mean,$sum,$stable" >> "$OUT/samples.csv"
+  echo "t=+${now}s sample $i mean=$mean stable=$stable"
+  # keep a png of this moment (convert is quick and the png is what people can look at)
+  if command -v convert >/dev/null; then
+    convert "$ppm" "${ppm%.ppm}.png" 2>/dev/null || true
+  fi
+  if [ -z "$first_lit" ] && awk -v m="$mean" 'BEGIN{exit !(m > 0.005)}'; then
+    first_lit="$now"
+  fi
+  # the launcher: something bright that has stopped changing
+  if [ -z "$launcher_at" ] && [ "$i" -ge "$MIN_SAMPLES" ] && [ "$stable" -ge "$STABLE_NEEDED" ]; then
+    if awk -v m="$mean" 'BEGIN{exit !(m > 0.02)}'; then
+      launcher_at="$now"
+      echo "screen settled on something non-black at +${now}s (sample $i)"
+      echo "$now" > "$OUT/launcher-reached"
+      break
+    fi
+  fi
 done
 
 mon "quit"
 sleep 2
 kill "$QPID" 2>/dev/null || true
-echo "=== total test time: $(( $(date +%s) - START ))s"
+TOTAL=$(( $(date +%s) - START ))
+echo "=== total test time: ${TOTAL}s"
 
 # ---------------------------------------------------------------- evidence
 if command -v convert >/dev/null; then
-	for f in "$OUT"/*.ppm; do [ -e "$f" ] && convert "$f" "${f%.ppm}.png"; done
+  for f in "$OUT"/*.ppm; do [ -e "$f" ] && convert "$f" "${f%.ppm}.png" 2>/dev/null || true; done
 fi
+rm -f "$OUT"/*.ppm
+
+{
+  echo "mode: $MODE"
+  echo "accel: ${ACCEL[*]}"
+  echo "memory: ${MEM} MB"
+  echo "interval: ${INTERVAL}s"
+  echo "total test time: ${TOTAL}s"
+  echo "first non-black frame: ${first_lit:-none}"
+  echo "launcher detected: ${launcher_at:-no}"
+} > "$OUT/timing.txt"
+cat "$OUT/timing.txt"
 
 echo "=== emulated CPU as the guest sees it"
-grep -i -m3 -E 'bogomips|Calibrating delay|smpboot: CPU0' "$OUT/serial.log" || echo "(no BogoMIPS line in serial.log)"
+grep -i -m3 -E 'bogomips|Calibrating delay' "$OUT/serial.log" || echo "(no BogoMIPS line in serial.log)"
 
 echo "=== last kernel lines"
-tail -15 "$OUT/serial.log" 2>/dev/null || echo "(serial.log is empty - the kernel never reached the console)"
+tail -20 "$OUT/serial.log" 2>/dev/null || echo "(serial.log is empty - the kernel never reached the console)"

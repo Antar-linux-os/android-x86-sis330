@@ -3,8 +3,12 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'publish a GitHub release from this run'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,7 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -20,40 +24,138 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq p7zip-full squashfs-tools xorriso e2fsprogs \
-            mtools isolinux syslinux-utils qemu-system-x86 socat imagemagick
-
-      - name: Cache the official base ISO
-        uses: actions/cache@v4
-        with:
-          path: android-x86-8.1-r6.iso
-          key: android-x86-8.1-r6-iso
+            mtools isolinux syslinux-utils python3
 
       - name: Build the repacked ISO
         run: ./build.sh
 
-      - name: Boot test in QEMU (Pentium 4 Prescott, 768 MB, no GPU)
-        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
-
-      - name: Upload ISO, screenshots and logs
+      - name: Upload the ISO
         uses: actions/upload-artifact@v4
         with:
-          name: iso-and-vm-proof
+          name: iso
+          path: out/
+          retention-days: 14
+
+  # The target machine, as closely as QEMU can be made to look like it:
+  # one Prescott core, 768 MB, no GPU. TCG, so it is slow - this is the run
+  # whose screenshots and boot time get published.
+  boot-prescott:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
+            xorriso isolinux syslinux-utils
+
+      - name: Fetch the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: out
+
+      - name: Boot test - Prescott, 768 MB, no GPU
+        env:
+          MODE: prescott
+          SAMPLES: 120
+          INTERVAL: 30
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-prescott
+
+      - name: Upload screenshots, serial log and timing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-prescott
           path: |
-            out/
-            vm/*.png
-            vm/serial.log
-            vm/qemu.log
+            vm-prescott/*.png
+            vm-prescott/serial.log
+            vm-prescott/qemu.log
+            vm-prescott/samples.csv
+            vm-prescott/timing.txt
+            vm-prescott/launcher-reached
           if-no-files-found: warn
 
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+  # A quick answer to "does the image boot at all", on the host CPU. Not the
+  # target machine and not a published claim - just an early signal.
+  boot-fast:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 socat imagemagick p7zip-full \
+            xorriso isolinux syslinux-utils
+
+      - name: Fetch the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: out
+
+      - name: Boot test - host CPU under KVM, quick check
+        env:
+          MODE: fast
+          SAMPLES: 90
+          INTERVAL: 10
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
+
+      - name: Upload screenshots, serial log and timing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fast
+          path: |
+            vm-fast/*.png
+            vm-fast/serial.log
+            vm-fast/qemu.log
+            vm-fast/samples.csv
+            vm-fast/timing.txt
+            vm-fast/launcher-reached
+          if-no-files-found: warn
+
+  publish:
+    needs: [build, boot-prescott]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: iso
+          path: out
+
+      - name: Fetch the boot-test evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: proof-prescott
+          path: vm
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          set -euo pipefail
+          if [ ! -f vm/launcher-reached ]; then
+            echo "The Prescott boot test never reached a launcher - not publishing."
+            exit 1
+          fi
+          TAG="v$(cat VERSION)"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" \
             out/android-x86-8.1-r6-sis330.iso \
             out/android-x86-8.1-r6-sis330.iso.sha256 \
             out/build-info.txt \
             vm/*.png \
-            --title "Android-x86 8.1-r6 for SiS 330 / Pentium 4 - $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Android-x86 8.1-r6 for SiS 330 / Pentium 4 - $TAG" \
             --notes-file docs/RELEASE-NOTES.md
