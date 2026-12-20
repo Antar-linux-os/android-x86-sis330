@@ -74,7 +74,7 @@ jobs:
       - name: Boot test - four emulated cores, quick check
         env:
           MODE: fast
-          SAMPLES: 90
+          SAMPLES: 120
           INTERVAL: 10
           MEM: 1024
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
