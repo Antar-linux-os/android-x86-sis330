@@ -172,6 +172,13 @@ function sis330_boot_complete()
 		cmd package set-home-activity com.farmerbb.taskbar.androidx86/com.farmerbb.taskbar.activity.HomeActivity
 		echo "set-home-activity rc=$?"
 		cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+		# The home activity is started before boot completes, so on a live image
+		# the resolver is already on screen by the time the default is set, and
+		# setting it does not dismiss what is already shown. Asking for HOME
+		# again now resolves to Taskbar and takes the screen.
+		am start -a android.intent.action.MAIN -c android.intent.category.HOME
+		echo "am start rc=$?"
+		input keyevent 3
 		echo "--- readback"
 		settings get global window_animation_scale
 		settings get global transition_animation_scale
