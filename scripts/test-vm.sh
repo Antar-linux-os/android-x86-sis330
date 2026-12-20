@@ -93,6 +93,16 @@ xorriso -as mkisofs \
   "$DBG/tree" >/dev/null 2>&1
 
 # ---------------------------------------------------------------- cpu / accel
+# qemu-system-i386 does not carry the Prescott model - an hour of "Prescott"
+# emulation once ran with no CPU at all, because qemu exits and the sampler just
+# kept sleeping. Use the x86_64 binary, which has the full model list, and prove
+# the model exists before booting anything.
+QEMU="${QEMU:-qemu-system-x86_64}"
+if ! command -v "$QEMU" >/dev/null; then
+  echo "FATAL: $QEMU is not installed"
+  exit 1
+fi
+
 ACCEL=(-accel tcg -cpu Prescott -smp 1)
 if [ "$MODE" = "fast" ]; then
   if [ -w /dev/kvm ]; then
@@ -100,9 +110,14 @@ if [ "$MODE" = "fast" ]; then
     echo "=== MODE=fast: KVM with the host CPU (NOT the target machine)"
   else
     ACCEL=(-accel tcg -cpu qemu32 -smp 4)
-    echo "=== MODE=fast: no /dev/kvm, falling back to TCG qemu32"
+    echo "=== MODE=fast: no /dev/kvm, falling back to TCG qemu32 on four cores"
   fi
 else
+  if ! "$QEMU" -cpu help 2>/dev/null | grep -qw Prescott; then
+    echo "FATAL: $QEMU has no Prescott CPU model - refusing to call this a Prescott run"
+    "$QEMU" -cpu help 2>/dev/null | head -20
+    exit 1
+  fi
   echo "=== MODE=prescott: TCG, one Pentium 4 Prescott core, ${MEM} MB"
 fi
 
@@ -112,7 +127,7 @@ rm -f /tmp/mon.sock
 START=$(date +%s)
 
 rm -f "$OUT/serial.sock"
-qemu-system-i386 \
+"$QEMU" \
   -m "$MEM" "${ACCEL[@]}" \
   -cdrom "$DBG/test.iso" -boot d -vga std \
   -display none -no-reboot \
@@ -129,21 +144,9 @@ mon() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon.sock >/dev/null 2>&1 
 # the serial line carries Android's console shell, so commands typed here run in
 # the guest even when the UI is stuck behind an ANR dialog
 : > "$OUT/serial.log"
-# the socket exists only once qemu is up, so keep trying until it connects -
-# a single attempt loses every boot message and there is nothing to diagnose
-(
-  for _ in $(seq 1 100); do
-    if [ -S "$OUT/serial.sock" ]; then
-      socat -u UNIX-CONNECT:"$OUT/serial.sock" - >> "$OUT/serial.log" 2>/dev/null && exit 0
-    fi
-    sleep 0.3
-  done
-) &
+python3 "$(dirname "$0")/serial-bridge.py" "$OUT/serial.sock" "$OUT" &
 SER=$!
-ser_send() {
-  printf '%s\r' "$1" | socat - UNIX-CONNECT:"$OUT/serial.sock" >/dev/null 2>&1 && return 0
-  return 1
-}
+ser_send() { printf '%s\r' "$1" >> "$OUT/serial.cmd"; }
 
 ADB=""
 adb_try() {
@@ -166,6 +169,11 @@ for i in $(seq 1 "$SAMPLES"); do
   sleep "$INTERVAL"
   ppm=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
   mon "screendump $ppm"
+  if ! kill -0 "$QPID" 2>/dev/null; then
+    echo "FATAL: qemu exited at +$(( $(date +%s) - START ))s - see qemu.log"
+    tail -5 "$OUT/qemu.log" 2>/dev/null
+    exit 1
+  fi
   if [ ! -f "$ppm" ]; then
     echo "t=+$(( $(date +%s) - START ))s sample $i: screendump failed"
     continue

@@ -11,47 +11,77 @@
 #
 set -euo pipefail
 
-BASE_ISO="${BASE_ISO:-android-x86-8.1-r6.iso}"
-BASE_SHA256="f58aed4d1961386ef3974149c9c74af8ddbb4604a7e4f5772a5bf37d780e0eee"
-# SourceForge first (it is several times faster than archive.org); archive.org
-# as the fallback because it is the copy the checksum in this file was taken from.
-BASE_URLS=(
-  "https://downloads.sourceforge.net/project/android-x86/Release%208.1/android-x86-8.1-r6.iso"
-  "https://archive.org/download/android-x86-8.1-r6/android-x86-8.1-r6.iso"
-)
+# ---------------------------------------------------------------------------
+# The base image. Switching Android version is a change to this table and
+# nothing else: ANDROID_VERSION=9.0 ./build.sh
+#
+# Everything the repack does after this block is version-independent: it finds
+# isolinux.cfg and the EFI config wherever they are, reads /build.prop out of
+# the system image, and adds missing properties rather than assuming they exist.
+# What is NOT yet proven for 9.0 is that its system image has build.prop at the
+# root and the same boot layout; run it once and look at the log before trusting
+# a 9.0 image.
+ANDROID_VERSION="${ANDROID_VERSION:-8.1}"
+case "$ANDROID_VERSION" in
+  8.1)
+    BASE_ISO="android-x86-8.1-r6.iso"
+    BASE_HASHER="sha256sum"
+    BASE_HASH="f58aed4d1961386ef3974149c9c74af8ddbb4604a7e4f5772a5bf37d780e0eee"
+    ISO_NAME="android-x86-8.1-r6-sis330.iso"
+    BASE_URLS=(
+      "https://downloads.sourceforge.net/project/android-x86/Release%208.1/android-x86-8.1-r6.iso"
+      "https://archive.org/download/android-x86-8.1-r6/android-x86-8.1-r6.iso"
+    )
+    ;;
+  9.0)
+    # 761 MB, kernel 4.19.110. The project publishes sha1 for this release, not
+    # sha256, so the check uses sha1 here.
+    BASE_ISO="android-x86-9.0-r2.iso"
+    BASE_HASHER="sha1sum"
+    BASE_HASH="d72bbd11c1bedbe99f50da54731c6a83b41becb0"
+    ISO_NAME="android-x86-9.0-r2-sis330.iso"
+    BASE_URLS=(
+      "https://downloads.sourceforge.net/project/android-x86/Release%209.0/android-x86-9.0-r2.iso"
+      "https://archive.org/download/android-x86-9.0-r2/android-x86-9.0-r2.iso"
+    )
+    ;;
+  *)
+    printf 'ERROR: unknown ANDROID_VERSION=%s (known: 8.1, 9.0)\n' "$ANDROID_VERSION" >&2
+    exit 1
+    ;;
+esac
 
 OUT_DIR="${OUT_DIR:-out}"
 WORK="${WORK:-work}"
-ISO_NAME="android-x86-8.1-r6-sis330.iso"
 VOLID="ANDROIDX86_SIS330"
 GROW_MB="${GROW_MB:-200}"
 
 log() { printf '\n=== %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
-for t in 7z unsquashfs mksquashfs xorriso e2fsck resize2fs debugfs sha256sum python3 curl; do
+for t in 7z unsquashfs mksquashfs xorriso e2fsck resize2fs debugfs sha256sum sha1sum python3 curl; do
   command -v "$t" >/dev/null || die "missing tool: $t"
 done
 
 # ---------------------------------------------------------------- base image
-if [ -f "$BASE_ISO" ] && echo "$BASE_SHA256  $BASE_ISO" | sha256sum -c - >/dev/null 2>&1; then
+if [ -f "$BASE_ISO" ] && echo "$BASE_HASH  $BASE_ISO" | "$BASE_HASHER" -c - >/dev/null 2>&1; then
   log "base ISO already here and correct"
 else
   ok=0
   for url in "${BASE_URLS[@]}"; do
     log "downloading the official ISO from $url"
     if curl -L --retry 2 --connect-timeout 20 -o "$BASE_ISO.part" "$url"; then
-      if echo "$BASE_SHA256  $BASE_ISO.part" | sha256sum -c - >/dev/null 2>&1; then
+      if echo "$BASE_HASH  $BASE_ISO.part" | "$BASE_HASHER" -c - >/dev/null 2>&1; then
         mv "$BASE_ISO.part" "$BASE_ISO"; ok=1; break
       fi
       log "that copy did not match the checksum"
     fi
     rm -f "$BASE_ISO.part"
   done
-  [ "$ok" = 1 ] || die "could not download a base ISO that matches $BASE_SHA256"
+  [ "$ok" = 1 ] || die "could not download a base ISO that matches $BASE_HASH"
 fi
-log "verifying the base ISO"
-echo "$BASE_SHA256  $BASE_ISO" | sha256sum -c - || die "base ISO checksum mismatch"
+log "verifying the base ISO ($BASE_HASHER)"
+echo "$BASE_HASH  $BASE_ISO" | "$BASE_HASHER" -c - || die "base ISO checksum mismatch"
 
 rm -rf "$WORK" "$OUT_DIR"
 mkdir -p "$WORK" "$OUT_DIR"
@@ -198,5 +228,5 @@ sha256sum "$ISO_NAME" > "$ISO_NAME.sha256"
   echo "file: $ISO_NAME"
   echo "bytes: $(stat -c %s "$ISO_NAME")"
   echo "sha256: $(cut -d' ' -f1 "$ISO_NAME.sha256")"
-  echo "base ISO: $BASE_ISO ($BASE_SHA256)"
+  echo "base ISO: $BASE_ISO ($BASE_HASHER $BASE_HASH)"
 } | tee build-info.txt
