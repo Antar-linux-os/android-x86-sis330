@@ -138,94 +138,6 @@ debugfs -R "cat /etc/sis330-build-info.txt" "$IMG" 2>/dev/null | grep -q 'SiS 33
   || die "build-info file did not land"
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true
 
-# ---------------------------------------------------------------- trimming
-# Apps with no hardware to talk to on this machine, or no job here at all.
-# Everything else - Settings, SystemUI, the Play Store, Chrome, the keyboard,
-# the gallery, the terminal - stays. See README "What was removed".
-log "removing apps that have nothing to do on this machine"
-REMOVE="
-app/BasicDreams
-app/BuiltInPrintService
-app/Camera2
-app/EasterEgg
-app/Email
-app/GooglePrintRecommendationService
-app/LiveWallpapersPicker
-app/PrintSpooler
-app/RSSReader
-priv-app/TSCalibration2
-app/WallpaperBackup
-app/Development
-app/BasicSmsReceiver
-priv-app/AnalyticsService
-priv-app/BlockedNumberProvider
-priv-app/CallLogBackup
-priv-app/CarrierConfig
-priv-app/CarrierDefaultApp
-priv-app/CellBroadcastReceiver
-priv-app/Dialer
-priv-app/EmergencyInfo
-priv-app/GoogleBackupTransport
-priv-app/GoogleFeedback
-priv-app/GoogleOneTimeInitializer
-priv-app/GooglePartnerSetup
-priv-app/MmsService
-priv-app/StatementService
-priv-app/TeleService
-priv-app/Velvet
-"
-REMOVED_MB=0
-for rel in $REMOVE; do
-  [ -e "$WORK/sfs/$rel" ] || continue
-  kb=$(du -sk "$WORK/sfs/$rel" | cut -f1)
-  REMOVED_MB=$(( REMOVED_MB + kb / 1024 ))
-  rm -rf "$WORK/sfs/$rel"
-done
-echo "removed apps, about ${REMOVED_MB} MB of system.img"
-
-# The stock phone launcher goes too, so Android has exactly one home app and
-# opens on Taskbar's taskbar and start menu instead of a phone-style grid.
-log "making Taskbar the home app"
-rm -rf "$WORK/sfs/priv-app/Launcher3"
-
-# ---------------------------------------------------------------- desktop defaults
-# These are Android settings, not image files: they live in the settings database,
-# which is created at first boot. So the image carries a small script that the
-# system runs once boot completes.
-log "adding the desktop defaults to /etc/init.sh"
-python3 - "$WORK/sfs/etc/init.sh" <<'PY2'
-import sys
-p = sys.argv[1]
-s = open(p).read()
-block = """
-	# --- SiS 330 / Pentium 4 desktop defaults -------------------------------
-	# Animations off: on one 3 GHz core with software rendering, window
-	# animations cost more than they are worth. These are organisation and
-	# feel, not speed: the animation scale does not make the machine faster,
-	# it removes the waiting that makes it feel slow.
-	settings put global window_animation_scale 0
-	settings put global transition_animation_scale 0
-	settings put global animator_duration_scale 0
-	# No accelerometer on this machine: rotation is locked to landscape.
-	settings put system accelerometer_rotation 0
-	settings put system user_rotation 0
-	# Quick Settings without airplane mode and without the battery tile
-	# (battery saver is inside it). There is no modem and no battery in a
-	# desktop, so both were only ever in the way.
-	settings put secure sysui_qs_tiles "wifi,bt,dnd,flashlight,rotation,location"
-	# Taskbar is the only home app in this image; name it anyway so a data
-	# partition that already chose something else is corrected on boot.
-	pm set-home-activity com.farmerbb.taskbar/com.farmerbb.taskbar.activity.HomeActivity
-	# ----------------------------------------------------------------------
-"""
-marker = "function do_bootcomplete()\n{\n"
-if marker not in s:
-    raise SystemExit('init.sh: do_bootcomplete not found')
-s = s.replace(marker, marker + block, 1)
-open(p, 'w').write(s)
-print('desktop defaults added to do_bootcomplete')
-PY2
-
 # ---------------------------------------------------------------- system.sfs
 log "repacking system.sfs"
 mksquashfs "$WORK/sfs" "$WORK/iso/system.sfs" \
@@ -258,14 +170,8 @@ else
 fi
 
 # ---------------------------------------------------------------- repack ISO
-# isohdpfx.bin moved around between distro releases (isolinux, syslinux-common,
-# syslinux-utils); look for it instead of guessing, and do not let a failed
-# lookup kill the script through set -e.
-if [ -z "${ISOHDPFX:-}" ]; then
-  ISOHDPFX="$(find /usr/lib /usr/share -name isohdpfx.bin 2>/dev/null | head -1 || true)"
-fi
-[ -n "${ISOHDPFX:-}" ] || die "isohdpfx.bin not found - install syslinux-common (or isolinux)"
-log "isohdpfx.bin: $ISOHDPFX"
+ISOHDPFX="${ISOHDPFX:-$(ls /usr/lib/ISOLINUX/isohdpfx.bin /usr/lib/syslinux/mbr/isohdpfx.bin /usr/lib/syslinux/modules/bios/isohdpfx.bin 2>/dev/null | head -1)}"
+[ -n "$ISOHDPFX" ] || die "isohdpfx.bin not found (install isolinux / syslinux-utils)"
 
 log "building the ISO"
 xorriso -as mkisofs \
