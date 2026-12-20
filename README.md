@@ -57,6 +57,12 @@ Against the official `android-x86-8.1-r6.iso` (32-bit, sha256
   with `DPI=160` and the first-boot setup wizard disabled. Fallback entries for
   800x600 and for `vga=ask` (list the modes the card actually offers) are kept,
   and the upstream entries are still there.
+- **Resolution comes from the VBIOS, not from this image.** 1024x768 is a
+  standard VESA mode and is what the default entry asks for. 1280x800 - the
+  panel's own size - is not a standard VESA mode: it is a vendor mode whose
+  number differs between cards, so hard-coding a guess would risk a black
+  screen. There is a `1280x800` entry in the menu holding the value `0x000` for
+  you to fill in once you have read your card's mode list (see First boot).
 - **Locale**: `ro.product.locale=ar-EG`, `ro.product.locale.language=ar`,
   `ro.product.locale.region=EG`, `persist.sys.timezone=Africa/Cairo`.
 - **Density**: `ro.sf.lcd_density=160` for a 1280x800 panel running a 1024x768
@@ -87,8 +93,19 @@ on some boards of this generation.
    animation. On a 3 GHz Pentium 4 with one core expect **several minutes** to
    the launcher; the first boot is slower than later ones because the system
    apps are being compiled.
-3. The launcher comes up in Arabic at 1024x768. The panel is 1280x800, so the
-   picture is scaled by the LCD, not by the driver.
+3. The launcher comes up in Arabic at 1024x768. On a 1280x800 panel that means
+   the LCD scales the picture; the driver does not.
+
+To get the panel's native 1280x800, if the card offers it:
+
+1. Boot the `vga=ask` entry. The kernel prints a list of the VESA modes this
+   VBIOS actually has, with their numbers.
+2. If 1280x800 is in that list, note its number `N` and use the `1280x800` entry
+   after replacing `0x000` with `0x200 + N` (for example mode `0x11B` becomes
+   `vga=0x31B`). The same parameter can be typed at the boot menu: highlight an
+   entry, press Tab, edit, Enter.
+3. If 1280x800 is not in the list, the card cannot do it and 1024x768 is the
+   best available. Nothing in software changes that.
 
 If the screen stays black or shows garbage, boot the 800x600 entry, then the
 `vga=ask` entry to see which modes the VBIOS offers.

@@ -29,7 +29,7 @@ jobs:
           key: android-x86-8.1-r6-iso
 
       - name: Build the repacked ISO
-        run: sudo -E ./build.sh
+        run: ./build.sh
 
       - name: Boot test in QEMU (Pentium 4 Prescott, 768 MB, no GPU)
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
