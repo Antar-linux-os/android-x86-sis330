@@ -13,6 +13,11 @@ left: it renders in software and presents the frames through a VESA framebuffer.
 It exists because nobody had published this, and a documented result - even a
 slow one - is worth having for anyone with the same chipset.
 
+If you are here because you want to know what it would take to make the GPU
+work, rather than to work around it, that is
+[docs/GRAPHICS-ROADMAP.md](docs/GRAPHICS-ROADMAP.md). It is a map of a project
+nobody has finished, not a promise that it can be.
+
 ## What was tested, and what was not
 
 | | |
@@ -248,6 +253,7 @@ that does not boot is visible instead of assumed.
 | `files/sis330-build-info.txt` | note copied into `/system/etc` |
 | `scripts/test-vm.sh` | QEMU boot test: screenshots, serial console, interrogation |
 | `docs/HARDWARE-NOTES.md` | what the SiS 330 can and cannot do, with sources |
+| `docs/GRAPHICS-ROADMAP.md` | what a real graphics driver for this chip would take: every layer, every missing piece, the order to build them in, and the honest cost |
 | `docs/RELEASE-NOTES.md` | what is in each release |
 
 ## Licence

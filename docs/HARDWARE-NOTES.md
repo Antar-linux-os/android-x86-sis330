@@ -14,6 +14,8 @@ GLES binaries for the chipsets it did not cover, and SiS is not on the list
 Writing one would mean implementing `gralloc` and a hardware composer for a
 chip whose 2D/3D programming interface was never documented publicly. That is
 years of reverse engineering, not a configuration change.
+[GRAPHICS-ROADMAP.md](GRAPHICS-ROADMAP.md) lays out each layer, what it would
+have to do, what already exists for the 2D engine, and what is missing for 3D.
 
 ## 2. Software rendering is SwiftShader, chosen automatically
 
