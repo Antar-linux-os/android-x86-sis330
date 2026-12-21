@@ -88,18 +88,32 @@ make -j"$(nproc)" bzImage 2>&1 | tail -40
 log "verifying the version string and the driver"
 VMLINUX=vmlinux
 [ -f "$VMLINUX" ] || die "no vmlinux to check"
-VERMAGIC="$(strings -a "$VMLINUX" | grep -m1 '^[0-9][0-9.]*-android-x86-[0-9]*-g[0-9a-f]* SMP ' || true)"
-[ -n "$VERMAGIC" ] || die "no vermagic string found in vmlinux"
-log "vermagic: $VERMAGIC"
-case "$VERMAGIC" in
-  "$KVER"*) ;;
-  *) die "vermagic does not start with $KVER - the image's modules would not load" ;;
-esac
+
+# include/config/kernel.release is the string make itself will use, and it is
+# what decides /lib/modules/<name>. The image's modules live under exactly
+# $KVER, so this is the check that matters - a vermagic grep only proves a
+# string is somewhere in the binary.
+RELEASE="$(cat include/config/kernel.release 2>/dev/null || true)"
+[ -n "$RELEASE" ] || die "no include/config/kernel.release after the build"
+log "kernel.release: $RELEASE"
+[ "$RELEASE" = "$KVER" ] || die "kernel.release is '$RELEASE', not '$KVER' - the image's modules would not load"
+grep -q "$RELEASE" include/generated/utsrelease.h || die "utsrelease.h does not carry $RELEASE"
+
+# The same string has to be inside the image: it is the vermagic a module is
+# checked against at load time.
+if ! grep -qa "$RELEASE" "$VMLINUX"; then
+  log "the release string is not in vmlinux as one piece; what is there:"
+  strings -a "$VMLINUX" | grep -m5 'SMP preempt mod_unload' || true
+  strings -a "$VMLINUX" | grep -m3 -a 'Linux version' || true
+  die "the release string is not in vmlinux - modules would refuse to load"
+fi
+log "release string is in the kernel image"
+
 # sisfb has to be *in* the kernel, not a module: a module cannot take fb0 from
 # a built-in vesafb, which is the whole reason for rebuilding.
 nm "$VMLINUX" | grep -qw sisfb_init || die "sisfb_init is not in the kernel"
 strings -a "$VMLINUX" | grep -qi 'sisfb' || die "no sisfb strings in the kernel"
-nm "$VMLINUX" | grep -qw vesafb_driver || true
+log "sisfb is built in"
 
 mkdir -p "../$OUT"
 cp arch/x86/boot/bzImage "../$OUT/bzImage"
@@ -107,7 +121,7 @@ cp arch/x86/boot/bzImage "../$OUT/bzImage"
   echo "kernel source: $KERNEL_REPO $KERNEL_BRANCH $(git rev-parse HEAD)"
   echo "config: arch/x86/configs/android-x86_defconfig + FB_SIS/FB_SIS_300/FB_SIS_315 = y"
   echo "version: $KVER"
-  echo "vermagic: $VERMAGIC"
+  echo "kernel.release: $RELEASE"
   echo "bzImage bytes: $(stat -c %s "../$OUT/bzImage")"
   echo "bzImage sha256: $(sha256sum "../$OUT/bzImage" | cut -d' ' -f1)"
   echo "compiler: $(gcc --version | head -1)"

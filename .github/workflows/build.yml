@@ -24,6 +24,10 @@ on:
         description: 'boot-menu entry to boot in the fast leg (sis330, probe, ...); empty uses the image default'
         type: string
         default: ''
+      menu_hold:
+        description: 'hold the boot menu this many tenths of a second in the test copy, so the screenshot loop can catch it'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -89,6 +93,7 @@ jobs:
           MEM: 1024
           ENTRY: ${{ inputs.entry }}
           EXTRA_CMDS: ${{ inputs.cmds }}
+          MENU_HOLD: ${{ inputs.menu_hold }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
 
       - name: Print what the guest said
