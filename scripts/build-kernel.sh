@@ -70,14 +70,27 @@ make -s mrproper >/dev/null 2>&1 || true
 cp arch/x86/configs/android-x86_defconfig .config
 scripts/config --set-str LOCALVERSION "$LOCALVERSION"
 scripts/config --disable LOCALVERSION_AUTO
-scripts/config --enable FB_SIS
-scripts/config --enable FB_SIS_300
-scripts/config --enable FB_SIS_315
+# WITH_FB_SIS=0 builds the same tree and the same defconfig without the SiS
+# framebuffer. That is the control: it separates "the rebuilt kernel does not
+# boot" from "sisfb does not boot".
+WITH_FB_SIS="${WITH_FB_SIS:-1}"
+if [ "$WITH_FB_SIS" = "1" ]; then
+  scripts/config --enable FB_SIS
+  scripts/config --enable FB_SIS_300
+  scripts/config --enable FB_SIS_315
+fi
 make -s olddefconfig >/dev/null
 
-for sym in FB_SIS FB_SIS_300 FB_SIS_315 FB_VESA FB_EFI; do
+for sym in FB_VESA FB_EFI; do
   grep -qx "CONFIG_$sym=y" .config || die "CONFIG_$sym is not =y after olddefconfig"
 done
+if [ "$WITH_FB_SIS" = "1" ]; then
+  for sym in FB_SIS FB_SIS_300 FB_SIS_315; do
+    grep -qx "CONFIG_$sym=y" .config || die "CONFIG_$sym is not =y after olddefconfig"
+  done
+else
+  grep -qx 'CONFIG_FB_SIS=y' .config && die "WITH_FB_SIS=0 but CONFIG_FB_SIS is =y"
+fi
 grep -qx 'CONFIG_LOCALVERSION_AUTO=n' .config || grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config \
   || die "CONFIG_LOCALVERSION_AUTO is still on - the version string would not match the image"
 grep -q "^CONFIG_LOCALVERSION=\"$LOCALVERSION\"\$" .config \
@@ -117,17 +130,21 @@ if ! grep -qa "$RELEASE" "$VMLINUX"; then
 fi
 log "release string is in the kernel image"
 
-# sisfb has to be *in* the kernel, not a module: a module cannot take fb0 from
-# a built-in vesafb, which is the whole reason for rebuilding.
-nm "$VMLINUX" | grep -qw sisfb_init || die "sisfb_init is not in the kernel"
-strings -a "$VMLINUX" | grep -qi 'sisfb' || die "no sisfb strings in the kernel"
-log "sisfb is built in"
+if [ "$WITH_FB_SIS" = "1" ]; then
+  # sisfb has to be *in* the kernel, not a module: a module cannot take fb0
+  # from a built-in vesafb, which is the whole reason for rebuilding.
+  nm "$VMLINUX" | grep -qw sisfb_init || die "sisfb_init is not in the kernel"
+  strings -a "$VMLINUX" | grep -qi 'sisfb' || die "no sisfb strings in the kernel"
+  log "sisfb is built in"
+else
+  log "control build: no sisfb, as asked"
+fi
 
 mkdir -p "../$OUT"
 cp arch/x86/boot/bzImage "../$OUT/bzImage"
 {
   echo "kernel source: $KERNEL_REPO $KERNEL_BRANCH $SRC_SHA"
-  echo "config: arch/x86/configs/android-x86_defconfig + FB_SIS/FB_SIS_300/FB_SIS_315 = y"
+  echo "config: arch/x86/configs/android-x86_defconfig + FB_SIS/FB_SIS_300/FB_SIS_315 = $WITH_FB_SIS (1 = the driver is in)"
   echo "version: $KVER"
   echo "kernel.release: $RELEASE"
   echo "bzImage bytes: $(stat -c %s "../$OUT/bzImage")"
