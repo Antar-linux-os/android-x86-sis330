@@ -296,6 +296,57 @@ date for any of it.
 
 ---
 
+## 6b. The kernel rebuild for a native mode (P2, not started)
+
+Measured here, not assumed: `vesafb` is built into this kernel and there is no
+module to blacklist, so a module cannot take the display away from it; and a
+boot entry with no `vga=` and no framebuffer driver never finishes starting
+Android (the guest asks for a reboot at about 346 s, so the boot-complete hook
+never runs). A native 1280x800x32 display therefore needs a kernel with the SiS
+framebuffer built in, not another module.
+
+Config, on the kernel tree at branch `kernel-4.19`, commit `0676905e8791`:
+
+    CONFIG_FB_SIS=y
+    CONFIG_FB_SIS_300=y
+    CONFIG_FB_SIS_315=y
+
+`CONFIG_FB_VESA=y` and `CONFIG_FB_EFI=y` stay as they are. Turning vesafb off
+would remove the only framebuffer known to work, and an image like that cannot be
+booted in the emulator at all, because QEMU has no SiS chip for sisfb to bind.
+
+Menu: the existing `vga=791` entry is untouched, and one new entry carries no
+`vga=` and no `nomodeset`, ending in `sisfb.mode=1280x800x32`. With no `vga=`
+vesafb never registers and the built-in sisfb takes `fb0`.
+
+Checks on that entry before any probe run, one command each:
+
+    cat /sys/class/graphics/fb0/name            # expect sisfb
+    cat /sys/class/graphics/fb0/virtual_size    # expect 1280,800
+    cat /sys/class/graphics/fb0/bits_per_pixel  # expect 32
+    cat /sys/class/graphics/fb0/stride          # expect 5120
+    dmesg | grep -i sisfb
+
+What a failure means: "Unable to reserve framebuffer memory" means a `vga=` leaked
+into that entry; "Invalid mode" means try `mode=1280x800x24`, then
+`mode=1024x768x32`; `fb0` at 800x600x8 means the parameter did not arrive as
+`sisfb.mode=`.
+
+The probe report prints the framebuffer geometry and bits per pixel, so running
+the probe on that same entry makes one photograph prove both the mode and the
+engine numbers.
+
+Estimated cost in the pipeline: a shallow clone plus a defconfig build is roughly
+20 minutes on a two-core runner, so one round trip is about 35-45 minutes
+including a boot test; 3-5 round trips is the realistic range. No money, mostly
+waiting.
+
+The 32 bpp argument for the composition work is a reason to try, not something
+measured: the probe measures fills and copies and never touches ARGB layer
+compositing.
+
+---
+
 ## 7. Sources checked for this document
 
 - `xf86-video-sis` (XLibre fork): file list, `sis_driver.c` chip table
