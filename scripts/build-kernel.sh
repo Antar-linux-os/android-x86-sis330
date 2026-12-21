@@ -54,7 +54,15 @@ else
 fi
 cd "$KERNEL_SRC"
 git checkout -q "$KERNEL_COMMIT"
-log "source at $(git rev-parse --short HEAD)"
+SRC_SHA="$(git rev-parse HEAD)"
+log "source at $SRC_SHA"
+# The git metadata goes before the build. scripts/setlocalversion prints "+"
+# for any commit that is not an exact tag, even with LOCALVERSION_AUTO=n, and
+# the result was "4.19.195-android-x86-22805-g0676905e8791+" - one character
+# that puts the modules in a different directory and makes every one of them
+# refuse to load. No .git, nothing to append.
+rm -rf .git
+[ ! -e .git ] || die "could not remove the git metadata"
 
 # ---------------------------------------------------------------- config
 log "configuring: the image's defconfig + sisfb built in, version pinned"
@@ -118,7 +126,7 @@ log "sisfb is built in"
 mkdir -p "../$OUT"
 cp arch/x86/boot/bzImage "../$OUT/bzImage"
 {
-  echo "kernel source: $KERNEL_REPO $KERNEL_BRANCH $(git rev-parse HEAD)"
+  echo "kernel source: $KERNEL_REPO $KERNEL_BRANCH $SRC_SHA"
   echo "config: arch/x86/configs/android-x86_defconfig + FB_SIS/FB_SIS_300/FB_SIS_315 = y"
   echo "version: $KVER"
   echo "kernel.release: $RELEASE"
