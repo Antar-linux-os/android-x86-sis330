@@ -34,6 +34,10 @@ on:
         description: 'how many screenshots to take before interrogating the guest (default 120, 30 s apart)'
         type: string
         default: ''
+      keep_printk:
+        description: '1 = stop the debug copy from silencing the kernel console, so the boot can be read'
+        type: string
+        default: ''
       cmds:
         description: 'extra guest commands, semicolon separated, run during the interrogation'
         type: string
@@ -104,6 +108,7 @@ jobs:
           ENTRY: ${{ inputs.entry }}
           SAMPLES: ${{ inputs.samples || '120' }}
           EXTRA_CMDS: ${{ inputs.cmds }}
+          KEEP_PRINTK: ${{ inputs.keep_printk }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
       - name: Upload the kernel, the ISO and the boot evidence

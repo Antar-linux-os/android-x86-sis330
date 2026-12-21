@@ -100,6 +100,31 @@ else
   echo "=== no squashfs-tools: continuing without adb over TCP"
 fi
 
+# ---------------------------------------------------------------- printk, test copy only
+# android-x86's initrd runs 'echo 0 0 0 0 > /proc/sys/kernel/printk' unless DEBUG
+# is set, so after 'Detecting Android-x86' the console says nothing at all -
+# including a panic. KEEP_PRINTK=1 blanks that one command out in the debug copy
+# so the kernel keeps talking. The replacement is the same length, so the cpio
+# inside the initrd does not move and nothing has to be repacked.
+if [ "${KEEP_PRINTK:-0}" = "1" ]; then
+  echo "=== KEEP_PRINTK: letting the kernel keep its console in the debug copy"
+  python3 - "$DBG/tree/initrd.img" <<'KEEP'
+import gzip, sys
+p = sys.argv[1]
+raw = gzip.open(p, 'rb').read()
+old = b'echo 0 0 0 0 > /proc/sys/kernel/printk'
+if old not in raw:
+    print('printk line not found in the initrd - left alone')
+    sys.exit(0)
+new = b': ' + b' ' * (len(old) - 2)
+out = raw.replace(old, new, 1)
+assert len(out) == len(raw)
+with gzip.GzipFile(p, 'wb', 9, mtime=0) as f:
+    f.write(out)
+print('printk silencing disabled in the debug initrd')
+KEEP
+fi
+
 ISOHDPFX="$(find /usr/lib /usr/share -name isohdpfx.bin 2>/dev/null | head -1 || true)"
 [ -n "$ISOHDPFX" ] || { echo "isohdpfx.bin not found - install syslinux-common"; exit 1; }
 echo "isohdpfx.bin: $ISOHDPFX"
