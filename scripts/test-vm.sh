@@ -54,6 +54,13 @@ ent = os.environ.get('ENTRY', '').strip()
 if ent:
     s = re.sub(r'^default \S+', 'default ' + ent, s, flags=re.M)
     print('boot entry for this boot: ' + ent)
+# MENU_HOLD keeps the boot menu on screen for that many tenths of a second in
+# the debug copy only, so the regular screenshot loop can catch it. The shipped
+# timeout is 10 s, which the 30 s loop never sees.
+hold = os.environ.get('MENU_HOLD', '').strip()
+if hold:
+    s = re.sub(r'^timeout \S+', 'timeout ' + hold, s, flags=re.M)
+    print('boot menu held for ' + hold + ' tenths for a screenshot')
 if fb:
     if fb.startswith('video='):
         s = re.sub(r'nomodeset\s+vga=\S+', 'nomodeset ' + fb, s)

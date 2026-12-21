@@ -18,6 +18,10 @@ on:
         description: 'Boot the resulting ISO in QEMU (about 30 minutes)'
         type: boolean
         default: true
+      menu_hold:
+        description: 'Hold the boot menu this many tenths of a second in the test copy (e.g. 600), so the screenshot loop sees it'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -68,6 +72,8 @@ jobs:
 
       - name: Boot test in QEMU (Pentium 4 Prescott, 768 MB, no GPU)
         if: ${{ inputs.boot_test }}
+        env:
+          MENU_HOLD: ${{ inputs.menu_hold }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
       - name: Upload the kernel, the ISO and the boot evidence
