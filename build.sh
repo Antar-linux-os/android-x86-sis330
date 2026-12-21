@@ -227,25 +227,18 @@ function sis330_probe()
 	[ -x /etc/sis2d-probe ] || return 0
 	log=/data/local/tmp/sis330-probe.log
 	mkdir -p /data/local/tmp
-	cp /etc/sisfb-test.ko /data/local/tmp/sisfb.ko 2>/dev/null
 	cp /etc/sis330mm.ko /data/local/tmp/sis330mm.ko 2>/dev/null
 	cp /etc/sis2d-probe /data/local/tmp/sis2d 2>/dev/null
 	chmod 755 /data/local/tmp/sis2d
 	{
 		echo "=== sis330 probe, uptime $(cat /proc/uptime)"
-		insmod /data/local/tmp/sisfb.ko mode=1280x800x32
-		echo "insmod rc=$?"
-		# If the panel refuses that mode, try once without one: the probe is
-		# still useful on whatever framebuffer it gets, and the report prints
-		# the geometry it actually found.
-		if [ "$(lsmod | grep -c sisfb)" = "0" ]; then
-			insmod /data/local/tmp/sisfb.ko
-			echo "insmod plain rc=$?"
-		fi
-		lsmod | grep sisfb
-		# The mmap helper: two windows, BAR1 at 0 and VRAM at 0x10000000. It does
-		# not claim the memory region, so it coexists with sisfb. Non-fatal like
-		# everything else here.
+		# sisfb is deliberately not loaded. The probe reaches the card through
+		# /dev/mem and fb0 and only falls back to /dev/sis330, so it does not
+		# need sisfb - and sisfb would take the framebuffer the probe draws its
+		# report on.
+		#
+		# The mmap helper is the fallback path: two windows, BAR1 at 0 and VRAM
+		# at 0x10000000, without claiming the memory region. Non-fatal.
 		insmod /data/local/tmp/sis330mm.ko
 		echo "sis330mm rc=$?"
 		if [ ! -e /dev/sis330 ]; then
@@ -260,20 +253,17 @@ function sis330_probe()
 		echo "sis2d rc=$?"
 		echo "=== end, uptime $(cat /proc/uptime)"
 	} >> $log 2>&1
-	# The report has to end up somewhere a person can photograph. First choice
-	# is the kernel's own text console: switch to an unused VT, stop Android
-	# drawing over it, and write the log there. That needs no app at all. If the
-	# switch is refused, Android is left running and the same text goes to the
-	# browser instead, because stopping SurfaceFlinger without a console would
-	# leave a frozen frame and nothing to read.
-	if chvt 2 2>>$log; then
+	# The probe draws its own report straight to the framebuffer and prints
+	# "photo this screen" once it has, so nothing has to be shown afterwards.
+	# Android is then stopped, because the last frame in the framebuffer is what
+	# stays on the display - measured, stopping SurfaceFlinger leaves that frame
+	# in place rather than clearing it. If the probe could not draw, Android is
+	# left alone and the same text goes to the browser instead.
+	if grep -q 'photo this screen' $log; then
 		stop surfaceflinger
-		sleep 1
-		chvt 2
-		cat $log > /dev/tty2 2>>$log
-		echo "report: tty2, chvt rc=0" >> $log
+		echo "report: drawn by the probe, Android stopped so the frame stays" >> $log
 	else
-		echo "report: chvt refused, opening the browser view" >> $log
+		echo "report: the probe did not draw, opening the browser view" >> $log
 		python3 -c 'import html;d=open("/data/local/tmp/sis330-probe.log").read();open("/data/local/tmp/sis330-report.html","w").write("<html><body style=background:#000;color:#0f0><pre style=font-size:22px>"+html.escape(d)+"</pre></body></html>")' >> $log 2>&1
 		am start -a android.intent.action.VIEW -d file:///data/local/tmp/sis330-report.html -t text/html >> $log 2>&1
 		echo "report: browser view rc=$?" >> $log
@@ -396,12 +386,6 @@ done
   echo 'sif /etc/init.sh gid 0'
   # Test-only: the module and the probe that goes with it. Never in a published
   # image, because WITH_TEST_MODULE is only set by the test workflow input.
-  if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sisfb.ko ]; then
-    echo "write $PWD/files/test/sisfb.ko /etc/sisfb-test.ko"
-    echo 'sif /etc/sisfb-test.ko mode 0100644'
-    echo 'sif /etc/sisfb-test.ko uid 0'
-    echo 'sif /etc/sisfb-test.ko gid 0'
-  fi
   if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis330mm.ko ]; then
     echo "write $PWD/files/test/sis330mm.ko /etc/sis330mm.ko"
     echo 'sif /etc/sis330mm.ko mode 0100644'
