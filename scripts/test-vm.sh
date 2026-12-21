@@ -48,6 +48,12 @@ s = s.replace(' quiet ', ' ').replace(' quiet\n', '\n')
 # FB_MODE overrides the framebuffer mode for this boot only, so a probe can try
 # vga= and video=vesafb: variants without touching the shipped boot menu.
 fb = os.environ.get('FB_MODE', '').strip()
+# ENTRY picks which boot-menu entry this boot uses, so the same image can be
+# tested on the shipping entry and on the probe entry without a rebuild.
+ent = os.environ.get('ENTRY', '').strip()
+if ent:
+    s = re.sub(r'^default \S+', 'default ' + ent, s, flags=re.M)
+    print('boot entry for this boot: ' + ent)
 if fb:
     if fb.startswith('video='):
         s = re.sub(r'nomodeset\s+vga=\S+', 'nomodeset ' + fb, s)
@@ -188,7 +194,11 @@ for i in $(seq 1 "$SAMPLES"); do
   ppm=$(printf '%s/shot-%03d.ppm' "$OUT" "$i")
   mon "screendump $ppm"
   if ! kill -0 "$QPID" 2>/dev/null; then
-    echo "FATAL: qemu exited at +$(( $(date +%s) - START ))s - see qemu.log"
+    # The exit status separates the two ways this happens: 0 means qemu
+    # stopped because the guest asked for a reboot (-no-reboot), and anything
+    # else means something outside the guest ended it.
+    wait "$QPID" 2>/dev/null; QRC=$?
+    echo "FATAL: qemu exited at +$(( $(date +%s) - START ))s, status $QRC - see qemu.log"
     tail -5 "$OUT/qemu.log" 2>/dev/null
     exit 1
   fi

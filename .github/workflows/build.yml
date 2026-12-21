@@ -20,6 +20,10 @@ on:
         description: 'extra shell commands to run in the guest, separated by semicolons (fast leg only)'
         type: string
         default: ''
+      entry:
+        description: 'boot-menu entry to boot in the fast leg (sis330, probe, ...); empty uses the image default'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -83,6 +87,7 @@ jobs:
           SAMPLES: 120
           INTERVAL: 10
           MEM: 1024
+          ENTRY: ${{ inputs.entry }}
           EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
 
