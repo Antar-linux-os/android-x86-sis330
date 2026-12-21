@@ -43,7 +43,7 @@ jobs:
           key: android-x86-8.1-r6-iso
 
       - name: Build the kernel (sisfb built in, version pinned to the image)
-        run: ./scripts/build-kernel.sh
+        run: bash scripts/build-kernel.sh
 
       - name: Show what the kernel build decided
         run: cat out-kernel/kernel-info.txt
