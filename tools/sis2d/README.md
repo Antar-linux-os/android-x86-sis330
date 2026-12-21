@@ -198,6 +198,21 @@ silently wiped, because `sisfb_init()` (`sis_main.c` 6589) calls
 `MD_SIS315`), and `DEFAULT_MODE` is index 43 = 800x600x8 (`sis_main.h` 209), so
 the mode must always be given explicitly.
 
+## Who draws the report on screen
+
+One drawer, not two. `sis2d` owns the drawing: the probe draws its own report
+when it finds the card, and `--draw` draws the log when it does not, both
+straight to `/dev/fb0`. The shell in `/etc/init.sh` only calls it and then stops
+SurfaceFlinger so the frame stays.
+
+The one shell-side fallback left is the HTML page opened in the image's viewer,
+and it runs only when the binary itself cannot run (no `/dev/fb0`, `--draw`
+returns non-zero). It is the last resort, not a second implementation.
+
+`files/test/sis2d-probe` is this source compiled with the command above and
+nothing else: `gcc -m32 -nostdlib -static -Os -fno-stack-protector -fno-builtin`
+reproduces it byte for byte (sha256 `81057b09c6fcf18db4fe3966036dcdf391d51b9d43d2020310953286af7d6413`).
+
 ## Status
 
 Verified: the program runs, reports "no SiS 330" cleanly on a machine without the
