@@ -292,6 +292,11 @@ function sis330_probe()
 		} > $page 2>>$log
 		chmod 644 $page 2>>$log
 		echo "report: page at $page" >> $log
+		# The viewer asks for storage permission the first time it opens a file,
+		# and a permission dialog on top of the report is no better than a blank
+		# page. Grant it here, where we are root, so no dialog appears.
+		pm grant com.android.htmlviewer android.permission.READ_EXTERNAL_STORAGE >> $log 2>&1
+		echo "report: grant rc=$?" >> $log
 		am start -a android.intent.action.VIEW -d file://$page -t text/html >> $log 2>&1
 		echo "report: browser view rc=$?" >> $log
 	fi
