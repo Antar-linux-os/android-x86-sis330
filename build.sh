@@ -277,13 +277,22 @@ function sis330_probe()
 		# There is no python in this image, so the page is built with the shell.
 		# The log is plain text and carries no markup characters, so it goes in
 		# as it is.
+		#
+		# Where it goes matters: a page under /data/local/tmp cannot be read by an
+		# app (that directory is shell-only), and measured, the viewer opened a
+		# blank page for exactly that reason. External storage is readable by
+		# apps, so the page goes there when it exists.
+		page=/storage/emulated/0/sis330-report.html
+		[ -d /storage/emulated/0 ] || page=/data/local/tmp/sis330-report.html
 		{
 			echo '<html><body style=background:#000;color:#0f0>'
 			echo '<pre style=font-size:22px>'
 			cat $log
 			echo '</pre></body></html>'
-		} > /data/local/tmp/sis330-report.html 2>>$log
-		am start -a android.intent.action.VIEW -d file:///data/local/tmp/sis330-report.html -t text/html >> $log 2>&1
+		} > $page 2>>$log
+		chmod 644 $page 2>>$log
+		echo "report: page at $page" >> $log
+		am start -a android.intent.action.VIEW -d file://$page -t text/html >> $log 2>&1
 		echo "report: browser view rc=$?" >> $log
 	fi
 }
