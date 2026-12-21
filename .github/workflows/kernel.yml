@@ -1,0 +1,83 @@
+name: kernel
+
+# A kernel for the SiS 330 image: the image's own tree, the image's own
+# defconfig, CONFIG_FB_SIS built in, then an ISO built around it and booted.
+#
+# Manual only, on purpose. This is the native-mode experiment; the ordinary
+# image is built by build.yml and published from a tag there.
+#
+# What the boot test can and cannot prove: QEMU has no SiS chip, so sisfb never
+# binds in the emulator. A green run says the rebuilt kernel still boots Android
+# through vesafb and still loads the image's own modules - not that sisfb works.
+# The only machine that can show that is the one with the card in it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      boot_test:
+        description: 'Boot the resulting ISO in QEMU (about 30 minutes)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential bison flex bc libelf-dev \
+            p7zip-full squashfs-tools xorriso e2fsprogs mtools isolinux \
+            syslinux-utils qemu-system-x86 socat imagemagick
+
+      - name: Cache the official base ISO
+        uses: actions/cache@v4
+        with:
+          path: android-x86-8.1-r6.iso
+          key: android-x86-8.1-r6-iso
+
+      - name: Build the kernel (sisfb built in, version pinned to the image)
+        run: ./scripts/build-kernel.sh
+
+      - name: Show what the kernel build decided
+        run: cat out-kernel/kernel-info.txt
+
+      - name: Build the ISO around that kernel
+        env:
+          KERNEL_IMAGE: out-kernel/bzImage
+        run: ./build.sh
+
+      - name: Check the ISO carries the new kernel and the native entry
+        run: |
+          set -e
+          7z x -y -o iso-check out/android-x86-8.1-r6-sis330.iso >/dev/null
+          rm -rf 'iso-check/[BOOT]'
+          echo "=== /kernel in the ISO"
+          sha256sum iso-check/kernel out-kernel/bzImage
+          [ "$(sha256sum < iso-check/kernel | cut -d' ' -f1)" = \
+            "$(sha256sum < out-kernel/bzImage | cut -d' ' -f1)" ] \
+            || { echo "the ISO does not carry the rebuilt kernel"; exit 1; }
+          echo "=== native entry"
+          grep -A3 '^label sis330_sisfb' iso-check/isolinux/isolinux.cfg
+
+      - name: Boot test in QEMU (Pentium 4 Prescott, 768 MB, no GPU)
+        if: ${{ inputs.boot_test }}
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
+
+      - name: Upload the kernel, the ISO and the boot evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-and-iso
+          path: |
+            out-kernel/
+            out/
+            vm/*.png
+            vm/serial.log
+            vm/qemu.log
+          if-no-files-found: warn

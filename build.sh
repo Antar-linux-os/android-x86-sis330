@@ -55,6 +55,9 @@ OUT_DIR="${OUT_DIR:-out}"
 WORK="${WORK:-work}"
 VOLID="ANDROIDX86_SIS330"
 GROW_MB="${GROW_MB:-200}"
+# A kernel built by scripts/build-kernel.sh. Empty means the official ISO's own
+# kernel, which is what every published build has used so far.
+KERNEL_IMAGE="${KERNEL_IMAGE:-}"
 
 log() { printf '\n=== %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
@@ -101,6 +104,26 @@ ls -la "$WORK/iso/efi/boot" 2>/dev/null || echo "no $WORK/iso/efi/boot directory
 ISOLINUX_CFG="$(find "$WORK/iso" -maxdepth 3 -name isolinux.cfg | head -1)"
 [ -n "$ISOLINUX_CFG" ] || die "no isolinux.cfg anywhere in the extracted ISO - the extraction is not what this script expects"
 log "boot menu file found at $ISOLINUX_CFG"
+
+# ---------------------------------------------------------------- kernel
+# Optional: replace the ISO's /kernel with a kernel built from the image's own
+# tree (scripts/build-kernel.sh). /kernel is a plain bzImage that isolinux and
+# GRUB load, so the swap is the file and nothing else; the initrd is not
+# version-specific - it mounts system.sfs - and the modules in /lib/modules stay
+# the ones the image shipped, which is why the version string is pinned there.
+if [ -n "$KERNEL_IMAGE" ]; then
+  [ -f "$KERNEL_IMAGE" ] || die "KERNEL_IMAGE=$KERNEL_IMAGE does not exist"
+  # 0x202 in a bzImage header is "HdrS". Refuse anything else by name rather
+  # than ship an ISO that cannot boot.
+  [ "$(dd if="$KERNEL_IMAGE" bs=1 skip=514 count=4 status=none)" = "HdrS" ] \
+    || die "KERNEL_IMAGE=$KERNEL_IMAGE is not a bzImage (no HdrS at 0x202)"
+  log "replacing /kernel with $KERNEL_IMAGE ($(stat -c %s "$KERNEL_IMAGE") bytes)"
+  cp "$KERNEL_IMAGE" "$WORK/iso/kernel"
+  KERNEL_NOTE="rebuilt from the image's own tree, sisfb built in, sha256 $(sha256sum "$KERNEL_IMAGE" | cut -d' ' -f1)"
+else
+  KERNEL_NOTE="the official ISO's own kernel (vesafb only, no sisfb)"
+fi
+log "kernel: $KERNEL_NOTE"
 
 log "unpacking system.sfs"
 unsquashfs -d "$WORK/sfs" "$WORK/iso/system.sfs" >/dev/null
@@ -490,6 +513,31 @@ if [ "${WITH_TEST_MODULE:-0}" = "1" ]; then
   sed -i 's/^default sis330$/default probe/' "$ISOLINUX_CFG"
   grep -n '^default ' "$ISOLINUX_CFG"
 fi
+# The native entry only makes sense in a kernel with sisfb built in. It is added
+# by the build rather than kept in files/isolinux.cfg, because on the official
+# kernel it is a boot that never finishes starting Android.
+if [ -n "$KERNEL_IMAGE" ]; then
+  python3 - "$ISOLINUX_CFG" <<'MENU'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+entry = """label sis330_sisfb
+ menu label Live: ^1280x800 native - sisfb, hardware 2D (rebuilt kernel)
+ kernel /kernel
+ append initrd=/initrd.img root=/dev/ram0 vmalloc=192M DPI=160 SETUPWIZARD=0 quiet SRC= DATA= video=sisfb:mode:1280x800x32
+
+"""
+anchor = "label install\n"
+if "label sis330_sisfb" in s:
+    print("boot menu: native entry already there")
+elif anchor not in s:
+    print("boot menu: anchor for the native entry not found - NOT added")
+else:
+    open(p, "w").write(s.replace(anchor, entry + anchor, 1))
+    print("boot menu: native sisfb entry added")
+MENU
+  grep -q '^label sis330_sisfb' "$ISOLINUX_CFG" || die "the native sisfb entry did not land in the boot menu"
+fi
 
 # EFI: put the VESA entry first so it is what GRUB boots by default.
 EFI_CFG="$(find "$WORK/iso" -maxdepth 4 -name android.cfg | head -1)"
@@ -542,4 +590,5 @@ sha256sum "$ISO_NAME" > "$ISO_NAME.sha256"
   echo "bytes: $(stat -c %s "$ISO_NAME")"
   echo "sha256: $(cut -d' ' -f1 "$ISO_NAME.sha256")"
   echo "base ISO: $BASE_ISO ($BASE_HASHER $BASE_HASH)"
+  echo "kernel: $KERNEL_NOTE"
 } | tee build-info.txt
