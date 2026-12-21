@@ -101,8 +101,17 @@ grep -q "^CONFIG_LOCALVERSION=\"$LOCALVERSION\"\$" .config \
 grep -qx 'CONFIG_MODVERSIONS=y' .config || die "MODVERSIONS is off - the image's modules would not load"
 
 # ---------------------------------------------------------------- build
-log "building bzImage with $(nproc) jobs"
-make -j"$(nproc)" bzImage 2>&1 | tail -40
+# The shipping kernel was built with gcc 4.9. If a build from a newer compiler
+# does not boot, CC_OVERRIDE=gcc-10 is the closest thing the runner image has.
+CC_OVERRIDE="${CC_OVERRIDE:-}"
+if [ -n "$CC_OVERRIDE" ]; then
+  command -v "$CC_OVERRIDE" >/dev/null || die "CC_OVERRIDE=$CC_OVERRIDE is not installed"
+  log "building bzImage with $CC_OVERRIDE and $(nproc) jobs"
+  make -j"$(nproc)" CC="$CC_OVERRIDE" bzImage 2>&1 | tail -40
+else
+  log "building bzImage with the default compiler and $(nproc) jobs"
+  make -j"$(nproc)" bzImage 2>&1 | tail -40
+fi
 [ -f arch/x86/boot/bzImage ] || die "no arch/x86/boot/bzImage after the build"
 
 # ---------------------------------------------------------------- verify
@@ -149,7 +158,7 @@ cp arch/x86/boot/bzImage "../$OUT/bzImage"
   echo "kernel.release: $RELEASE"
   echo "bzImage bytes: $(stat -c %s "../$OUT/bzImage")"
   echo "bzImage sha256: $(sha256sum "../$OUT/bzImage" | cut -d' ' -f1)"
-  echo "compiler: $(gcc --version | head -1)"
+  echo "compiler: ${CC_OVERRIDE:-gcc} $(${CC_OVERRIDE:-gcc} --version | head -1)"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } | tee "../$OUT/kernel-info.txt"
 

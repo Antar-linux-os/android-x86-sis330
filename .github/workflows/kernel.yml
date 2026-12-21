@@ -18,6 +18,10 @@ on:
         description: 'Boot the resulting ISO in QEMU (about 30 minutes)'
         type: boolean
         default: true
+      cc:
+        description: 'compiler for the kernel: empty = the image default (gcc 11), or e.g. gcc-10'
+        type: string
+        default: ''
       fb_sis:
         description: '1 = build sisfb in (the point of this workflow), 0 = control build without it'
         type: string
@@ -43,6 +47,10 @@ jobs:
           sudo apt-get install -y -qq build-essential bison flex bc libelf-dev \
             p7zip-full squashfs-tools xorriso e2fsprogs mtools isolinux \
             syslinux-utils qemu-system-x86 socat imagemagick
+          # A second, older compiler for the kernel only: the shipping kernel
+          # was built with gcc 4.9 in 2021, and if a gcc-11 build is what does
+          # not boot, gcc-10 is the closest thing this image has.
+          sudo apt-get install -y -qq gcc-10 || echo 'gcc-10 not available on this image'
 
       - name: Cache the official base ISO
         uses: actions/cache@v4
@@ -53,6 +61,7 @@ jobs:
       - name: Build the kernel (sisfb built in, version pinned to the image)
         env:
           WITH_FB_SIS: ${{ inputs.fb_sis }}
+          CC_OVERRIDE: ${{ inputs.cc }}
         run: bash scripts/build-kernel.sh
 
       - name: Show what the kernel build decided
