@@ -212,6 +212,45 @@ function sis330_boot_complete()
 	} >> $log 2>&1
 }
 
+# --- probe image only -----------------------------------------------------
+# Runs the 2D probe that ships in test images, and returns immediately in a
+# published one because the binary is not there. It stages the module and the
+# binary in /data/local/tmp, runs the probe, and then takes the display away
+# from Android so the report cannot be covered by a window: SurfaceFlinger is
+# stopped and the text console is switched up, which is what gets photographed.
+function sis330_probe()
+{
+	[ -x /etc/sis2d-probe ] || return 0
+	log=/data/local/tmp/sis330-probe.log
+	mkdir -p /data/local/tmp
+	cp /etc/sisfb-test.ko /data/local/tmp/sisfb.ko 2>/dev/null
+	cp /etc/sis2d-probe /data/local/tmp/sis2d 2>/dev/null
+	chmod 755 /data/local/tmp/sis2d
+	{
+		echo "=== sis330 probe, uptime $(cat /proc/uptime)"
+		insmod /data/local/tmp/sisfb.ko mode=1280x800x32
+		echo "insmod rc=$?"
+		# If the panel refuses that mode, try once without one: the probe is
+		# still useful on whatever framebuffer it gets, and the report prints
+		# the geometry it actually found.
+		if [ "$(lsmod | grep -c sisfb)" = "0" ]; then
+			insmod /data/local/tmp/sisfb.ko
+			echo "insmod plain rc=$?"
+		fi
+		lsmod | grep sisfb
+		echo "--- dmesg"
+		dmesg | tail -25
+		echo "--- sis2d"
+		/data/local/tmp/sis2d
+		echo "sis2d rc=$?"
+		echo "=== end, uptime $(cat /proc/uptime)"
+	} >> $log 2>&1
+	stop surfaceflinger
+	sleep 1
+	chvt 2
+	echo "chvt rc=$?" >> $log
+}
+
 '''
 
 anchor = '\nPATH=/sbin:/system/bin:/system/xbin\n'
@@ -226,7 +265,7 @@ elif call not in s:
     sys.exit(1)
 else:
     s = s.replace(anchor, hook + anchor, 1)
-    s = s.replace(call, '\tsis330_boot_complete\n\tpost_bootcomplete\n}', 1)
+    s = s.replace(call, '\tsis330_boot_complete\n\tsis330_probe\n\tpost_bootcomplete\n}', 1)
     open(p, 'w').write(s)
     print('init.sh patched')
 PY
@@ -326,12 +365,19 @@ done
   echo 'sif /etc/init.sh mode 0100644'
   echo 'sif /etc/init.sh uid 0'
   echo 'sif /etc/init.sh gid 0'
-  # Test-only: a module to insmod in the guest, never in a published image.
+  # Test-only: the module and the probe that goes with it. Never in a published
+  # image, because WITH_TEST_MODULE is only set by the test workflow input.
   if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sisfb.ko ]; then
     echo "write $PWD/files/test/sisfb.ko /etc/sisfb-test.ko"
     echo 'sif /etc/sisfb-test.ko mode 0100644'
     echo 'sif /etc/sisfb-test.ko uid 0'
     echo 'sif /etc/sisfb-test.ko gid 0'
+  fi
+  if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis2d-probe ]; then
+    echo "write $PWD/files/test/sis2d-probe /etc/sis2d-probe"
+    echo 'sif /etc/sis2d-probe mode 0100755'
+    echo 'sif /etc/sis2d-probe uid 0'
+    echo 'sif /etc/sis2d-probe gid 0'
   fi
   echo "write $PWD/files/sis330-build-info.txt /etc/sis330-build-info.txt"
   echo 'sif /etc/sis330-build-info.txt mode 0100644'
@@ -377,6 +423,12 @@ unsquashfs -l "$WORK/iso/system.sfs" >/dev/null || die "repacked system.sfs is u
 # ---------------------------------------------------------------- boot config
 log "installing the boot menu"
 cp -v files/isolinux.cfg "$ISOLINUX_CFG"
+# A probe image boots the probe entry by itself, so the person testing it does
+# not have to choose anything. A published image keeps the normal default.
+if [ "${WITH_TEST_MODULE:-0}" = "1" ]; then
+  sed -i 's/^default sis330$/default probe/' "$ISOLINUX_CFG"
+  grep -n '^default ' "$ISOLINUX_CFG"
+fi
 
 # EFI: put the VESA entry first so it is what GRUB boots by default.
 EFI_CFG="$(find "$WORK/iso" -maxdepth 4 -name android.cfg | head -1)"
