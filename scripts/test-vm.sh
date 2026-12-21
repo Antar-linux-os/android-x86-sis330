@@ -374,6 +374,22 @@ if [ -S "$OUT/serial.sock" ]; then
   shot 6-quicksettings
   ser_send "cmd statusbar collapse"
   sleep 4
+
+  # EXTRA_CMDS: semicolon-separated commands run inside the interrogation, so
+  # their output lands in interrogation.txt with everything else. Used for
+  # questions that need the guest itself, such as whether /dev/mem can be read
+  # or whether a kernel module loads.
+  if [ -n "${EXTRA_CMDS:-}" ]; then
+    echo "=== extra commands"
+    IFS=';' read -ra CMDS <<< "$EXTRA_CMDS"
+    for c in "${CMDS[@]}"; do
+      c="$(printf '%s' "$c" | sed 's/^ *//;s/ *$//')"
+      [ -z "$c" ] && continue
+      echo "--- $c"
+      ser_send "$c"
+      sleep 8
+    done
+  fi
   ser_send "echo SISEND"
   sleep 3
   mon "screendump $OUT/after-back.ppm"

@@ -16,6 +16,10 @@ on:
         description: 'publish a GitHub release from this run'
         type: boolean
         default: false
+      cmds:
+        description: 'extra shell commands to run in the guest, separated by semicolons (fast leg only)'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -77,6 +81,7 @@ jobs:
           SAMPLES: 120
           INTERVAL: 10
           MEM: 1024
+          EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm-fast
 
       - name: Print what the guest said
