@@ -230,13 +230,6 @@ function sis330_probe()
 	cp /etc/sis330mm.ko /data/local/tmp/sis330mm.ko 2>/dev/null
 	cp /etc/sis2d-probe /data/local/tmp/sis2d 2>/dev/null
 	chmod 755 /data/local/tmp/sis2d
-	# The display is frozen before the probe draws, not after: SurfaceFlinger
-	# repaints over the framebuffer and a system dialog can appear on top of the
-	# report, and both were measured to happen. Stopping it first leaves the
-	# probe's own drawing as the last frame. It is started again below if the
-	# probe could not draw.
-	stop surfaceflinger
-	sleep 2
 	{
 		echo "=== sis330 probe, uptime $(cat /proc/uptime)"
 		# sisfb is deliberately not loaded. The probe reaches the card through
@@ -268,17 +261,19 @@ function sis330_probe()
 		echo "=== end, uptime $(cat /proc/uptime)"
 	} >> $log 2>&1
 	# The probe draws its own report straight to the framebuffer and prints
-	# "photo this screen" once it has. Android was already stopped above, so
-	# nothing repaints over that drawing and the frame stays - measured, stopping
-	# SurfaceFlinger leaves the last frame in place rather than clearing it. If
-	# the probe could not draw, Android is started again and the same text goes
-	# to the browser instead.
+	# "photo this screen" once it has, so nothing has to be shown afterwards.
+	# Android is stopped only after that, to keep the frame from being repainted.
+	# If the probe could not draw - the emulator never can, there is no SiS chip
+	# in it - the same text goes to the browser instead and Android is untouched.
 	if grep -q 'photo this screen' $log; then
-		echo "report: drawn by the probe, the frame stays" >> $log
+		# The report is in the framebuffer now. Stopping SurfaceFlinger keeps it
+		# there: measured, the last frame stays on the display instead of being
+		# cleared. Stopping it earlier, before the probe, was tried and broke the
+		# boot - the animation never finished and nothing was ever drawn again.
+		stop surfaceflinger
+		echo "report: drawn by the probe, Android stopped so the frame stays" >> $log
 	else
-		echo "report: the probe did not draw, starting Android again for the browser view" >> $log
-		start surfaceflinger
-		sleep 5
+		echo "report: the probe did not draw, the browser view shows the same text" >> $log
 		# There is no python in this image, so the page is built with the shell.
 		# The log is plain text and carries no markup characters, so it goes in
 		# as it is.
