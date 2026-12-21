@@ -392,12 +392,19 @@ if [ -S "$OUT/serial.sock" ]; then
   if [ -n "${EXTRA_CMDS:-}" ]; then
     echo "=== extra commands"
     IFS=';' read -ra CMDS <<< "$EXTRA_CMDS"
+    n=0
     for c in "${CMDS[@]}"; do
       c="$(printf '%s' "$c" | sed 's/^ *//;s/ *$//')"
       [ -z "$c" ] && continue
+      n=$((n+1))
       echo "--- $c"
       ser_send "$c"
       sleep 8
+      # a frame after each extra command, so a command that changes the screen
+      # can be seen rather than assumed
+      mon "screendump $OUT/extra-$n.ppm"
+      sleep 2
+      [ -f "$OUT/extra-$n.ppm" ] && convert "$OUT/extra-$n.ppm" "$OUT/extra-$n.png" 2>/dev/null && rm -f "$OUT/extra-$n.ppm"
     done
   fi
   ser_send "echo SISEND"

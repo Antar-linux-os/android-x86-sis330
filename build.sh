@@ -215,9 +215,13 @@ function sis330_boot_complete()
 # --- probe image only -----------------------------------------------------
 # Runs the 2D probe that ships in test images, and returns immediately in a
 # published one because the binary is not there. It stages the module and the
-# binary in /data/local/tmp, runs the probe, and then takes the display away
-# from Android so the report cannot be covered by a window: SurfaceFlinger is
-# stopped and the text console is switched up, which is what gets photographed.
+# binary in /data/local/tmp, runs the probe, and then puts the report where a
+# person can photograph it.
+#
+# The probe entry carries nomodeset and vga=791 like the shipping entry, and
+# that is deliberate: a boot with neither gets no framebuffer at all, Android
+# never finishes starting and the boot-complete hook never runs. Measured: such
+# a boot has the guest ask for a reboot at about 346 s.
 function sis330_probe()
 {
 	[ -x /etc/sis2d-probe ] || return 0
@@ -256,10 +260,24 @@ function sis330_probe()
 		echo "sis2d rc=$?"
 		echo "=== end, uptime $(cat /proc/uptime)"
 	} >> $log 2>&1
-	stop surfaceflinger
-	sleep 1
-	chvt 2
-	echo "chvt rc=$?" >> $log
+	# The report has to end up somewhere a person can photograph. First choice
+	# is the kernel's own text console: switch to an unused VT, stop Android
+	# drawing over it, and write the log there. That needs no app at all. If the
+	# switch is refused, Android is left running and the same text goes to the
+	# browser instead, because stopping SurfaceFlinger without a console would
+	# leave a frozen frame and nothing to read.
+	if chvt 2 2>>$log; then
+		stop surfaceflinger
+		sleep 1
+		chvt 2
+		cat $log > /dev/tty2 2>>$log
+		echo "report: tty2, chvt rc=0" >> $log
+	else
+		echo "report: chvt refused, opening the browser view" >> $log
+		python3 -c 'import html;d=open("/data/local/tmp/sis330-probe.log").read();open("/data/local/tmp/sis330-report.html","w").write("<html><body style=background:#000;color:#0f0><pre style=font-size:22px>"+html.escape(d)+"</pre></body></html>")' >> $log 2>&1
+		am start -a android.intent.action.VIEW -d file:///data/local/tmp/sis330-report.html -t text/html >> $log 2>&1
+		echo "report: browser view rc=$?" >> $log
+	fi
 }
 
 '''
