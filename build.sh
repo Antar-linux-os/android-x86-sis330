@@ -224,6 +224,7 @@ function sis330_probe()
 	log=/data/local/tmp/sis330-probe.log
 	mkdir -p /data/local/tmp
 	cp /etc/sisfb-test.ko /data/local/tmp/sisfb.ko 2>/dev/null
+	cp /etc/sis330mm.ko /data/local/tmp/sis330mm.ko 2>/dev/null
 	cp /etc/sis2d-probe /data/local/tmp/sis2d 2>/dev/null
 	chmod 755 /data/local/tmp/sis2d
 	{
@@ -238,6 +239,16 @@ function sis330_probe()
 			echo "insmod plain rc=$?"
 		fi
 		lsmod | grep sisfb
+		# The mmap helper: two windows, BAR1 at 0 and VRAM at 0x10000000. It does
+		# not claim the memory region, so it coexists with sisfb. Non-fatal like
+		# everything else here.
+		insmod /data/local/tmp/sis330mm.ko
+		echo "sis330mm rc=$?"
+		if [ ! -e /dev/sis330 ]; then
+			minor=$(cat /sys/class/misc/sis330/dev 2>/dev/null | cut -d: -f2)
+			[ -n "$minor" ] && mknod /dev/sis330 c 10 $minor && chmod 666 /dev/sis330
+		fi
+		ls -l /dev/sis330
 		echo "--- dmesg"
 		dmesg | tail -25
 		echo "--- sis2d"
@@ -372,6 +383,12 @@ done
     echo 'sif /etc/sisfb-test.ko mode 0100644'
     echo 'sif /etc/sisfb-test.ko uid 0'
     echo 'sif /etc/sisfb-test.ko gid 0'
+  fi
+  if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis330mm.ko ]; then
+    echo "write $PWD/files/test/sis330mm.ko /etc/sis330mm.ko"
+    echo 'sif /etc/sis330mm.ko mode 0100644'
+    echo 'sif /etc/sis330mm.ko uid 0'
+    echo 'sif /etc/sis330mm.ko gid 0'
   fi
   if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis2d-probe ]; then
     echo "write $PWD/files/test/sis2d-probe /etc/sis2d-probe"
