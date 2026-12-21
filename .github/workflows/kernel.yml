@@ -26,6 +26,18 @@ on:
         description: '1 = build sisfb in (the point of this workflow), 0 = control build without it'
         type: string
         default: '1'
+      entry:
+        description: 'boot-menu entry for the test boot (sis330, probe, debug, ...); empty uses the image default'
+        type: string
+        default: ''
+      samples:
+        description: 'how many screenshots to take before interrogating the guest (default 120, 30 s apart)'
+        type: string
+        default: ''
+      cmds:
+        description: 'extra guest commands, semicolon separated, run during the interrogation'
+        type: string
+        default: ''
       menu_hold:
         description: 'Hold the boot menu this many tenths of a second in the test copy (e.g. 600), so the screenshot loop sees it'
         type: string
@@ -89,6 +101,9 @@ jobs:
         if: ${{ inputs.boot_test }}
         env:
           MENU_HOLD: ${{ inputs.menu_hold }}
+          ENTRY: ${{ inputs.entry }}
+          SAMPLES: ${{ inputs.samples || '120' }}
+          EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
       - name: Upload the kernel, the ISO and the boot evidence
