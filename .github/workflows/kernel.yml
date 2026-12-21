@@ -77,6 +77,7 @@ jobs:
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
       - name: Upload the kernel, the ISO and the boot evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kernel-and-iso
