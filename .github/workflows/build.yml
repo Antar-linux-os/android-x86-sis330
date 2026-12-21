@@ -273,7 +273,14 @@ jobs:
             out/android-x86-8.1-r6-sis330.iso \
             out/android-x86-8.1-r6-sis330.iso.sha256 \
             out/build-info.txt \
-            vm/*.png \
+            vm/1-launcher.png \
+            vm/2-appdrawer-grid.png \
+            vm/2-appdrawer-right.png \
+            vm/2-appdrawer-start.png \
+            vm/3-files.png \
+            vm/4-settings.png \
+            vm/5-settings-about.png \
+            vm/6-quicksettings.png \
             vm/timing.txt \
             vm/interrogation.txt \
             --target "$GITHUB_SHA" \
