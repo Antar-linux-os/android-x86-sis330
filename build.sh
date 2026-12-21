@@ -263,42 +263,52 @@ function sis330_probe()
 	# The probe draws its own report straight to the framebuffer and prints
 	# "photo this screen" once it has, so nothing has to be shown afterwards.
 	# Android is stopped only after that, to keep the frame from being repainted.
-	# If the probe could not draw - the emulator never can, there is no SiS chip
-	# in it - the same text goes to the browser instead and Android is untouched.
+	# If the probe drew nothing - no card found, which is every run in the
+	# emulator - the same binary draws the log instead, and the browser is only
+	# the last resort.
 	if grep -q 'photo this screen' $log; then
-		# The report is in the framebuffer now. Stopping SurfaceFlinger keeps it
-		# there: measured, the last frame stays on the display instead of being
-		# cleared. Stopping it earlier, before the probe, was tried and broke the
-		# boot - the animation never finished and nothing was ever drawn again.
+		# Measured: stopping SurfaceFlinger leaves the last frame on the display
+		# instead of clearing it. Stopping it before the probe was tried and broke
+		# the boot, so it happens here and only here.
 		stop surfaceflinger
 		echo "report: drawn by the probe, Android stopped so the frame stays" >> $log
 	else
-		echo "report: the probe did not draw, the browser view shows the same text" >> $log
-		# There is no python in this image, so the page is built with the shell.
-		# The log is plain text and carries no markup characters, so it goes in
-		# as it is.
-		#
-		# Where it goes matters: a page under /data/local/tmp cannot be read by an
-		# app (that directory is shell-only), and measured, the viewer opened a
-		# blank page for exactly that reason. External storage is readable by
-		# apps, so the page goes there when it exists.
-		page=/storage/emulated/0/sis330-report.html
-		[ -d /storage/emulated/0 ] || page=/data/local/tmp/sis330-report.html
-		{
-			echo '<html><body style=background:#000;color:#0f0>'
-			echo '<pre style=font-size:22px>'
-			cat $log
-			echo '</pre></body></html>'
-		} > $page 2>>$log
-		chmod 644 $page 2>>$log
-		echo "report: page at $page" >> $log
-		# The viewer asks for storage permission the first time it opens a file,
-		# and a permission dialog on top of the report is no better than a blank
-		# page. Grant it here, where we are root, so no dialog appears.
-		pm grant com.android.htmlviewer android.permission.READ_EXTERNAL_STORAGE >> $log 2>&1
-		echo "report: grant rc=$?" >> $log
-		am start -a android.intent.action.VIEW -d file://$page -t text/html >> $log 2>&1
-		echo "report: browser view rc=$?" >> $log
+		# No card, so the probe drew nothing. The same binary can draw a text
+		# file: no card, no /dev/mem, no console and no app involved. Redrawing
+		# every second for half a minute beats anything repainting underneath.
+		echo "report: no card, drawing the log instead" >> $log
+		/data/local/tmp/sis2d --draw $log --secs 30 >> $log 2>&1
+		draw_rc=$?
+		echo "report: draw rc=$draw_rc" >> $log
+		if [ "$draw_rc" = "0" ]; then
+			stop surfaceflinger
+			echo "report: Android stopped so the drawn frame stays" >> $log
+		else
+			echo "report: the draw failed too, the browser view shows the same text" >> $log
+			# There is no python in this image, so the page is built with the
+			# shell. The log is plain text with no markup characters in it.
+			#
+			# Where it goes matters: a page under /data/local/tmp cannot be read
+			# by an app (that directory is shell-only), and measured, the viewer
+			# opened a blank page for exactly that reason. External storage is
+			# readable by apps, so the page goes there when it exists.
+			page=/storage/emulated/0/sis330-report.html
+			[ -d /storage/emulated/0 ] || page=/data/local/tmp/sis330-report.html
+			{
+				echo '<html><body style=background:#000;color:#0f0>'
+				echo '<pre style=font-size:22px>'
+				cat $log
+				echo '</pre></body></html>'
+			} > $page 2>>$log
+			chmod 644 $page 2>>$log
+			echo "report: page at $page" >> $log
+			# The viewer asks for storage permission the first time it opens a
+			# file, and a dialog over the report is no better than a blank page.
+			pm grant com.android.htmlviewer android.permission.READ_EXTERNAL_STORAGE >> $log 2>&1
+			echo "report: grant rc=$?" >> $log
+			am start -a android.intent.action.VIEW -d file://$page -t text/html >> $log 2>&1
+			echo "report: browser view rc=$?" >> $log
+		fi
 	fi
 }
 
