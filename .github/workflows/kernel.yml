@@ -60,7 +60,7 @@ jobs:
       - name: Check the ISO carries the new kernel and the native entry
         run: |
           set -e
-          7z x -y -o iso-check out/android-x86-8.1-r6-sis330.iso >/dev/null
+          7z x -y -oiso-check out/android-x86-8.1-r6-sis330.iso >/dev/null
           rm -rf 'iso-check/[BOOT]'
           echo "=== /kernel in the ISO"
           sha256sum iso-check/kernel out-kernel/bzImage
