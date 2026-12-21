@@ -316,8 +316,14 @@ would remove the only framebuffer known to work, and an image like that cannot b
 booted in the emulator at all, because QEMU has no SiS chip for sisfb to bind.
 
 Menu: the existing `vga=791` entry is untouched, and one new entry carries no
-`vga=` and no `nomodeset`, ending in `sisfb.mode=1280x800x32`. With no `vga=`
-vesafb never registers and the built-in sisfb takes `fb0`.
+`vga=` and no `nomodeset`, ending in `video=sisfb:mode:1280x800x32`. With no
+`vga=` vesafb never registers and the built-in sisfb takes `fb0`.
+
+Two syntaxes for two builds, and they are not interchangeable. A **built-in**
+sisfb takes its mode from the kernel's `video=` string, because `sisfb_init`
+calls `fb_get_options` and then `sisfb_setup`, which begins with
+`sisfb_setdefaultparms` and wipes anything passed as `sisfb.mode=`. A **module**
+build takes it as `insmod sisfb mode=1280x800x32`.
 
 Checks on that entry before any probe run, one command each:
 
@@ -330,7 +336,7 @@ Checks on that entry before any probe run, one command each:
 What a failure means: "Unable to reserve framebuffer memory" means a `vga=` leaked
 into that entry; "Invalid mode" means try `mode=1280x800x24`, then
 `mode=1024x768x32`; `fb0` at 800x600x8 means the parameter did not arrive as
-`sisfb.mode=`.
+`video=sisfb:mode:...`.
 
 The probe report prints the framebuffer geometry and bits per pixel, so running
 the probe on that same entry makes one photograph prove both the mode and the
