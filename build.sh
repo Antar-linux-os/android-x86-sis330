@@ -326,6 +326,13 @@ done
   echo 'sif /etc/init.sh mode 0100644'
   echo 'sif /etc/init.sh uid 0'
   echo 'sif /etc/init.sh gid 0'
+  # Test-only: a module to insmod in the guest, never in a published image.
+  if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sisfb.ko ]; then
+    echo "write $PWD/files/test/sisfb.ko /etc/sisfb-test.ko"
+    echo 'sif /etc/sisfb-test.ko mode 0100644'
+    echo 'sif /etc/sisfb-test.ko uid 0'
+    echo 'sif /etc/sisfb-test.ko gid 0'
+  fi
   echo "write $PWD/files/sis330-build-info.txt /etc/sis330-build-info.txt"
   echo 'sif /etc/sis330-build-info.txt mode 0100644'
   echo 'sif /etc/sis330-build-info.txt uid 0'

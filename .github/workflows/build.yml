@@ -38,6 +38,8 @@ jobs:
             mtools isolinux syslinux-common syslinux-utils python3
 
       - name: Build the repacked ISO
+        env:
+          WITH_TEST_MODULE: ${{ inputs.cmds != '' && '1' || '0' }}
         run: ./build.sh
 
       - name: What the image no longer contains
