@@ -165,6 +165,16 @@ add_prop ro.config.low_ram true
 # rest keep resolving exactly as they do today.
 if [ "${WITH_DRIVER:-0}" = "1" ]; then
   add_prop ro.hardware.gralloc sis330
+  # Test image only, and only because of what the driver does to EGL. libEGL
+  # in this image has two drivers under /vendor/lib/egl - mesa and swiftshader
+  # - and with our gralloc selected it loads mesa, whose EGL asks gralloc for a
+  # DRM fd (perform op 0x40000002), gets none on a machine with no /dev/dri,
+  # fails eglInitialize, and takes SurfaceFlinger down with it: the boot dies
+  # before anything is drawn. The stock image ends up on swiftshader (its About
+  # screen reports GL_RENDERER "Google SwiftShader"), so this names that driver
+  # instead of leaving the choice to a fallback order. It is a class property,
+  # ro.hardware.egl, and ro.hardware itself is still never touched.
+  add_prop ro.hardware.egl swiftshader
 fi
 
 # ---------------------------------------------------------------- boot hook
