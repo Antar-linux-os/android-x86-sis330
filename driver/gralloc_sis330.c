@@ -9,8 +9,12 @@
  * exactly as it does without it.
  *
  * Why /dev/sis330 and not /dev/mem: an app process cannot open /dev/mem or
- * /dev/fb0, but it can open a world-readable device node whose mmap covers the
- * card's VRAM. That node is the small sis330mm module (tools/sis2d/sis330mm.c).
+ * /dev/fb0, but a process in the graphics group can open the small sis330mm
+ * module's node (tools/sis2d/sis330mm.c), whose mmap covers the card's VRAM.
+ * That node is root:graphics 0660 and never world-readable - it maps the card's
+ * memory, so anything that can open it can read the screen. Processes that are
+ * not allowed in get the system-memory path, which is the same one everything
+ * uses when the card is absent.
  *
  * The engine register map and the fill/copy sequence are BSD-3-Clause, from
  * xf86-video-sis; see sis330_engine.h for the notice. Nothing here is taken

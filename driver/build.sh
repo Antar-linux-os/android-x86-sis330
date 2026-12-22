@@ -28,9 +28,16 @@ if [ -n "$NDK" ] && [ -d "$NDK" ]; then
     [ -x "$CC" ] || { echo "no clang in $NDK"; exit 1; }
     echo "=== building with $("$CC" --version | head -1)"
     # API 27 is Android 8.1. i686 is the 32-bit x86 the image runs.
-    "$CC" --target=i686-linux-android -D__ANDROID_API__=27 \
-        --sysroot="$NDK/sysroot" \
-        $CFLAGS -shared -o "$OUT/gralloc.sis330.so" $SRC -llog
+    # r16 wants the bare triple plus __ANDROID_API__; r21 and later accept the
+    # API in the triple. Try the modern form first and fall back.
+    if ! "$CC" --target=i686-linux-android27 $CFLAGS -shared \
+            -o "$OUT/gralloc.sis330.so" $SRC -llog 2>"$OUT/cc.log"; then
+        echo "=== modern triple failed, retrying with the r16 form"
+        cat "$OUT/cc.log"
+        "$CC" --target=i686-linux-android -D__ANDROID_API__=27 \
+            --sysroot="$NDK/sysroot" \
+            $CFLAGS -shared -o "$OUT/gralloc.sis330.so" $SRC -llog
+    fi
     echo "=== built $OUT/gralloc.sis330.so"
     file "$OUT/gralloc.sis330.so" || true
     sha256sum "$OUT/gralloc.sis330.so"

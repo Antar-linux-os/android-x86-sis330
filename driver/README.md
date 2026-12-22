@@ -25,9 +25,9 @@ decoder Android can reach.
 2. **`gralloc.sis330.so`.** Allocates buffers out of VRAM, past the visible
    framebuffer, and returns handles that carry the VRAM offset rather than a
    file descriptor. `lock()` maps the block for the calling process through
-   `/dev/sis330`. If the device node, the card or the VRAM is not there, it
-   allocates from system memory exactly like `gralloc.default` and every code
-   path falls back to the CPU.
+   `/dev/sis330`. If the device node, the card or the VRAM is not there - or the
+   process is not allowed to open it - it allocates from system memory exactly
+   like `gralloc.default` and every code path falls back to the CPU.
 
 3. **`hwcomposer.sis330.so`.** An HWC1 module bridged into the image's existing
    HWC2 world through `HWC2On1Adapter`. For each frame it fills or copies opaque
@@ -43,9 +43,23 @@ the copy this is meant to remove. So allocation has to happen in VRAM and the
 consumer has to be able to map it.
 
 Android apps cannot open `/dev/mem` and cannot open `/dev/fb0`; both are root or
-graphics-group. That is why the small kernel module exists: a world-readable
-`/dev/sis330` is something an app process can open, and its mmap takes an offset,
-so each VRAM block can be mapped by whoever holds the handle.
+graphics-group. That is why the small kernel module exists: `/dev/sis330` is
+owned by root with group `graphics` and mode 0660, set at boot the way the other
+device nodes are, and its mmap takes an offset so a VRAM block can be mapped by
+whoever is allowed to open it.
+
+**It is not world-readable, on purpose.** A world-readable node would let any app
+map the card's memory and read whatever is on screen. The consequence is that
+ordinary apps cannot allocate in VRAM, so app buffers stay in system memory and
+only SurfaceFlinger's own buffers - the composition target, and any scratch the
+HAL keeps - live in VRAM. That is still where the win is: the 1.5 MB per-frame
+copy into the framebuffer disappears, because the composition target is already
+there and the engine fills and copies it in place.
+
+If the engine turns out to accept a system-memory source (`SRCSYSTEM` in the
+register map, which neither open driver ever sets and nothing has tested), then
+engine copies straight from app buffers become possible and the last copy goes
+away too. That is a thing to test on the machine, not something to assume.
 
 ## Staying safe
 
