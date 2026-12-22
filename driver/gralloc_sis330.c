@@ -24,6 +24,7 @@
 #include <android/log.h>
 
 #include <errno.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <linux/fb.h>
@@ -631,6 +632,40 @@ static int fb_close(hw_device_t* dev)
     return 0;
 }
 
+/* Last resort before failing FB0: hand it to the module this image would have
+ * used. SurfaceFlinger treats a gralloc that cannot open the framebuffer as
+ * fatal, so failing here is not "slower", it is "does not boot" - and the
+ * machine must boot with this module installed even if every path in it fails.
+ * The stock module is opened read-only for FB0 and nothing else is used from
+ * it. */
+static int delegate_fb(hw_device_t** device)
+{
+    static const char* const kStock[] = {
+        "/vendor/lib/hw/gralloc.default.so",
+        "/system/lib/hw/gralloc.default.so",
+        "/odm/lib/hw/gralloc.default.so",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(kStock) / sizeof(kStock[0]); i++) {
+        void* lib = dlopen(kStock[i], RTLD_NOW);
+        hw_module_t* mod;
+        int rc;
+
+        if (!lib) continue;
+        mod = (hw_module_t*)dlsym(lib, HAL_MODULE_INFO_SYM_AS_STR);
+        if (!mod || !mod->methods || !mod->methods->open) continue;
+        if (strcmp(mod->id, GRALLOC_HARDWARE_MODULE_ID) != 0) continue;
+        rc = mod->methods->open(mod, GRALLOC_HARDWARE_FB0, device);
+        if (rc == 0) {
+            ALOGW("no framebuffer of our own: FB0 handed to %s", kStock[i]);
+            return 0;
+        }
+        dlclose(lib);
+    }
+    return -ENODEV;
+}
+
 static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
 {
     sis_fb_device_t* fb;
@@ -642,7 +677,7 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     fd = open_fb(&fb_path);
     if (fd < 0) {
         ALOGE("no framebuffer: tried %s, %s, %s", kFbPaths[0], kFbPaths[1], kFbPaths[2]);
-        return -ENODEV;
+        return delegate_fb(device);
     }
     if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) {
         ALOGE("%s: FBIOGET_* failed: %s", fb_path, strerror(errno));
