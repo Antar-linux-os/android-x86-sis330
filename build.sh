@@ -159,6 +159,13 @@ add_prop ro.sf.lcd_density 160
 # much sooner, which is what keeps a single-core machine answering. It changes
 # framework behaviour, so it is listed in the README as a deliberate choice.
 add_prop ro.config.low_ram true
+# Driver test image only. libhardware asks ro.hardware.<class> first, before it
+# ever looks at ro.hardware, so this selects gralloc.sis330.so for gralloc and
+# for nothing else. ro.hardware itself is never touched: audio, sensors and the
+# rest keep resolving exactly as they do today.
+if [ "${WITH_DRIVER:-0}" = "1" ]; then
+  add_prop ro.hardware.gralloc sis330
+fi
 
 # ---------------------------------------------------------------- boot hook
 # Android-x86 runs '/etc/init.sh bootcomplete' once Android is up. That is the
@@ -522,6 +529,10 @@ debugfs -R "cat /etc/init.sh" "$IMG" 2>/dev/null | grep -q 'sis330_boot_complete
   || die "the init.sh hook did not land in the image"
 debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.config.low_ram=true$' \
   || die "the low_ram property did not land"
+if [ "${WITH_DRIVER:-0}" = "1" ]; then
+  debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.hardware.gralloc=sis330$' \
+    || die "ro.hardware.gralloc did not land in build.prop"
+fi
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- system.sfs

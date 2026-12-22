@@ -24,6 +24,11 @@
 
 #include "include/hal_abi.h"
 
+/* bionic's property getter, declared here so the test builds the same way with
+ * or without the Android headers. */
+#define PROP_VALUE_MAX 92
+extern int __system_property_get(const char* name, char* value);
+
 typedef int (*get_module_fn)(const char* id, const struct hw_module_t** module);
 typedef int (*get_module_by_class_fn)(const char* class_id, const char* name,
                                       const struct hw_module_t** module);
@@ -77,11 +82,24 @@ int main(void)
         return 1;
     }
 
-    /* 1. the default must still be the default */
-    rc = get_module("gralloc", &m);
-    out("hw_get_module(gralloc): rc=%d name=%s\n", rc, (rc == 0 && m) ? m->name : "-");
-    check(rc == 0 && m && strstr(m->name, "SiS 330") == NULL,
-          "hw_get_module(gralloc) returns a module that is not ours");
+    /* 1. which module gralloc resolves to, and whether that is the one the
+     * property asked for. libhardware tries ro.hardware.<class> before
+     * ro.hardware, so ro.hardware.gralloc=sis330 selects this module for
+     * gralloc alone and leaves every other HAL on the stock lookup. */
+    {
+        char sel[PROP_VALUE_MAX] = {0};
+        int have = __system_property_get("ro.hardware.gralloc", sel);
+        int want_ours = (have > 0 && strcmp(sel, "sis330") == 0);
+        rc = get_module("gralloc", &m);
+        out("ro.hardware.gralloc=%s\n", have > 0 ? sel : "(unset)");
+        out("hw_get_module(gralloc): rc=%d name=%s\n", rc, (rc == 0 && m) ? m->name : "-");
+        if (want_ours)
+            check(rc == 0 && m && strstr(m->name, "SiS 330") != NULL,
+                  "with ro.hardware.gralloc=sis330, gralloc resolves to our module");
+        else
+            check(rc == 0 && m && strstr(m->name, "SiS 330") == NULL,
+                  "with the property unset, gralloc resolves to the stock module");
+    }
 
     /* 2. ours must be reachable. libhardware looks for an inst name only in
      * HAL_LIBRARY_PATH2 (/vendor/lib/hw) on this Android version, and this
