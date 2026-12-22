@@ -198,6 +198,31 @@ silently wiped, because `sisfb_init()` (`sis_main.c` 6589) calls
 `MD_SIS315`), and `DEFAULT_MODE` is index 43 = 800x600x8 (`sis_main.h` 209), so
 the mode must always be given explicitly.
 
+## Licences: which source each piece came from
+
+This matters if any of it is reused outside this repository, which is GPL-2.0.
+
+- **The register map and command words** (`SRC_ADDR` 0x8200 and the rest, the
+  opcodes, the flags) come from `xf86-video-sis`, `src/sis310_accel.h`. That file
+  is **BSD-3-Clause**, Copyright (C) 2001-2005 Thomas Winischhofer: redistribution
+  is permitted provided the copyright notice and three conditions travel with it,
+  the third being that the author's name is not used to endorse the result. It
+  contains no GPL clause. `src/sis310_accel.c` and `src/sis_driver.c` in the same
+  tree are under the same BSD-3 terms, and `COPYING` is that BSD text plus an
+  X11/MIT-style grant for the 1998/1999 parts.
+- **The MMIO write sequence** as described above (`SiS310SetupPATFG`,
+  `SiS310DoCMD`, `SiS310Idle` and friends) is described from the **kernel's**
+  `drivers/video/fbdev/sis/sis_accel.c`, which is **GPL-2-or-later only**. That is
+  compatible with this repository, which is GPL-2.0, and it is not compatible
+  with a separately licensed module. The same sequence exists in BSD form in the
+  X driver: `SiSSolid` calls `SiSSetupDSTXYRect`, `SiSSetupDSTBaseDoCMD` and
+  `SiSIdle`, and `SiSIdle` is the same poll of `Q_STATUS+2` for 0x8000. Anything
+  meant to ship under another licence should be derived from there instead.
+- **The mode-setting tables** (`init301.c`, `310vtbl.h`, `oem310.h` and the rest
+  of that family) are dual-licensed: their header applies the GPL-2-or-later
+  terms "if distributed as part of the Linux kernel" and the BSD terms otherwise.
+  Nothing here uses them.
+
 ## Who draws the report on screen
 
 One drawer, not two. `sis2d` owns the drawing: the probe draws its own report
