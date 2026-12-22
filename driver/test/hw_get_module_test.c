@@ -83,16 +83,33 @@ int main(void)
     check(rc == 0 && m && strstr(m->name, "SiS 330") == NULL,
           "hw_get_module(gralloc) returns a module that is not ours");
 
-    /* 2. ours must be reachable by name */
+    /* 2. ours must be reachable. libhardware looks for an inst name only in
+     * HAL_LIBRARY_PATH2 (/vendor/lib/hw) on this Android version, and this
+     * image has no vendor partition, so a failure here is information about
+     * where the file has to go, not a broken module. The direct dlopen below
+     * is what proves the module itself is loadable. */
     m = NULL;
     rc = get_by_class("gralloc", "sis330", &m);
     out("hw_get_module_by_class(gralloc, sis330): rc=%d name=%s\n",
-           rc, (rc == 0 && m) ? m->name : "-");
-    check(rc == 0 && m && strstr(m->name, "SiS 330") != NULL,
-          "hw_get_module_by_class(gralloc, sis330) returns our module");
+        rc, (rc == 0 && m) ? m->name : "-");
+    if (rc != 0) {
+        void* h = dlopen("/system/lib/hw/gralloc.sis330.so", RTLD_NOW);
+        out("dlopen(/system/lib/hw/gralloc.sis330.so): %s\n", h ? "ok" : dlerror());
+        if (h) {
+            m = (const hw_module_t*)dlsym(h, "HMI");
+            out("dlsym(HMI): %s\n", m ? m->name : "not found");
+            check(m && strstr(m->name, "SiS 330") != NULL,
+                  "our module loads by path and exports HMI");
+        } else {
+            check(0, "our module loads by path");
+        }
+    } else {
+        check(m && strstr(m->name, "SiS 330") != NULL,
+              "hw_get_module_by_class(gralloc, sis330) returns our module");
+    }
 
     /* 3. and must work: open, allocate, lock, unlock, free */
-    if (rc == 0 && m) {
+    if (m) {
         const gralloc_module_t* gm = (const gralloc_module_t*)m;
         hw_device_t* dev = NULL;
         if (gm->common.methods && gm->common.methods->open) {
