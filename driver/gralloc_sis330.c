@@ -242,8 +242,14 @@ static uint8_t* sis_vram_map_here(void)
 /* ---------------------------------------------------------------- ashmem --- */
 #define ASHMEM_DEVICE   "/dev/ashmem"
 #define ASHMEM_NAME_LEN 256
-#define ASHMEM_SET_NAME _IOW('a', 1, char[ASHMEM_NAME_LEN])
-#define ASHMEM_SET_SIZE _IOW('a', 3, size_t)
+/* The ioctl type is 0x77, not a letter: bionic's ashmem.h has
+ * #define __ASHMEMIOC 0x77. Getting this wrong makes every ioctl fail with
+ * EINVAL and every allocation fail with ENOMEM - which is exactly what the
+ * first guest run showed, and what this comment is here to stop happening
+ * again. */
+#define __ASHMEMIOC     0x77
+#define ASHMEM_SET_NAME _IOW(__ASHMEMIOC, 1, char[ASHMEM_NAME_LEN])
+#define ASHMEM_SET_SIZE _IOW(__ASHMEMIOC, 3, size_t)
 
 static int ashmem_create(const char* name, size_t size)
 {
@@ -252,7 +258,10 @@ static int ashmem_create(const char* name, size_t size)
 
     if (fd < 0) return -1;
     snprintf(n, sizeof(n), "%s", name ? name : "sis330");
-    if (ioctl(fd, ASHMEM_SET_NAME, n) < 0 || ioctl(fd, ASHMEM_SET_SIZE, size) < 0) {
+    /* The name is a label for dumpsys; the size is what matters. */
+    (void)ioctl(fd, ASHMEM_SET_NAME, n);
+    if (ioctl(fd, ASHMEM_SET_SIZE, size) < 0) {
+        ALOGW("ashmem set size %zu failed: %s", size, strerror(errno));
         close(fd);
         return -1;
     }
