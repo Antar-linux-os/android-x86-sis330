@@ -597,6 +597,31 @@ static int fb_enable_screen(framebuffer_device_t* dev, int enable)
     return 0;
 }
 
+/* The framebuffer node. This image's own gralloc opens /dev/graphics/fb0;
+ * /dev/fb0 only exists where something makes the link, and here nothing does.
+ * Trying the list is the difference between booting and not: SurfaceFlinger
+ * treats a gralloc that cannot open the framebuffer as fatal - it logs
+ * "failed to open framebuffer ... aborting" and raises SIGABRT, so a wrong
+ * path here costs the whole boot, not just the accelerated path. */
+static const char* const kFbPaths[] = {
+    "/dev/graphics/fb0",
+    "/dev/fb0",
+    "/dev/fb1",
+};
+
+static int open_fb(const char** used)
+{
+    size_t i;
+    for (i = 0; i < sizeof(kFbPaths) / sizeof(kFbPaths[0]); i++) {
+        int fd = open(kFbPaths[i], O_RDWR | O_CLOEXEC);
+        if (fd >= 0) {
+            if (used) *used = kFbPaths[i];
+            return fd;
+        }
+    }
+    return -1;
+}
+
 static int fb_close(hw_device_t* dev)
 {
     sis_fb_device_t* fb = (sis_fb_device_t*)dev;
@@ -611,15 +636,16 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     sis_fb_device_t* fb;
     struct fb_fix_screeninfo fix;
     struct fb_var_screeninfo var;
+    const char* fb_path = NULL;
     int fd;
 
-    fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    fd = open_fb(&fb_path);
     if (fd < 0) {
-        ALOGE("/dev/fb0: %s", strerror(errno));
+        ALOGE("no framebuffer: tried %s, %s, %s", kFbPaths[0], kFbPaths[1], kFbPaths[2]);
         return -ENODEV;
     }
     if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) {
-        ALOGE("/dev/fb0: FBIOGET_* failed: %s", strerror(errno));
+        ALOGE("%s: FBIOGET_* failed: %s", fb_path, strerror(errno));
         close(fd);
         return -ENODEV;
     }
@@ -633,7 +659,7 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     fb->bpp = (int)var.bits_per_pixel / 8;
     fb->map = (uint8_t*)mmap(NULL, fb->map_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (fb->map == MAP_FAILED) {
-        ALOGE("/dev/fb0: mmap failed: %s", strerror(errno));
+        ALOGE("%s: mmap failed: %s", fb_path, strerror(errno));
         close(fd);
         free(fb);
         return -ENODEV;
@@ -665,7 +691,8 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     fb->device.dump = NULL;
     fb->device.enableScreen = fb_enable_screen;
 
-    ALOGI("fb0: %ux%u, %d bpp, pitch %d", var.xres, var.yres, var.bits_per_pixel, fb->pitch);
+    ALOGI("%s: %ux%u, %d bpp, pitch %d", fb_path, var.xres, var.yres,
+          var.bits_per_pixel, fb->pitch);
     *device = (hw_device_t*)&fb->device;
     return 0;
 }
