@@ -56,9 +56,11 @@ jobs:
           # 32-bit x86 ELF shared object
           file "$f" | grep -q 'ELF 32-bit LSB shared object, Intel 80386' \
             || { echo "not a 32-bit x86 shared object"; exit 1; }
-          # The HAL entry point libhardware dlsym()s.
-          nm -D --defined-only "$f" | grep -q ' HAL_MODULE_INFO_SYM$' \
-            || { echo "HAL_MODULE_INFO_SYM is not exported"; exit 1; }
+          # The HAL entry point. libhardware dlsym()s HAL_MODULE_INFO_SYM_AS_STR,
+          # which hardware.h defines as "HMI" - the symbol is HMI, not the long
+          # name, and that is what has to be in the dynamic table.
+          nm -D --defined-only "$f" | grep -q ' HMI$' \
+            || { echo "HMI (HAL_MODULE_INFO_SYM) is not exported"; exit 1; }
           echo "=== exported symbols"
           nm -D --defined-only "$f" | head -20
 
