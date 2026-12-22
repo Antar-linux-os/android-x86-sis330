@@ -63,3 +63,12 @@ EOF
     echo "=== syntax check passed (no .so produced; set ANDROID_NDK_HOME for that)"
     rm -rf "$STUB"
 fi
+
+# The engine sequence test runs in both branches: it needs no NDK, no card and
+# no Android. It checks the registers the engine code writes against the
+# sequence the X driver uses. It says nothing about whether the chip accepts
+# them - only the machine with the card can answer that.
+HOSTCC="${HOSTCC:-cc}"
+"$HOSTCC" -O2 -Wall -Wextra -I"$HERE" -o "$OUT/engine_test" \
+    "$HERE/test/engine_test.c" "$HERE/sis330_engine.c"
+"$OUT/engine_test"

@@ -18,6 +18,22 @@ on:
         description: 'guest commands to run over the serial console, semicolon separated'
         type: string
         default: '/system/etc/sis330-hwtest'
+      with_driver:
+        description: '1 installs and selects the SiS module, 0 builds the stock image (baseline)'
+        type: string
+        default: '1'
+      mem:
+        description: 'guest RAM in MB'
+        type: string
+        default: '1024'
+      samples:
+        description: 'screenshots to take'
+        type: string
+        default: '40'
+      interval:
+        description: 'seconds between screenshots'
+        type: string
+        default: '15'
 
 permissions:
   contents: read
@@ -109,7 +125,7 @@ jobs:
 
       - name: Build a test image carrying them
         env:
-          WITH_DRIVER: '1'
+          WITH_DRIVER: ${{ inputs.with_driver }}
         run: |
           ls -l driver/out
           ./build.sh
@@ -126,9 +142,9 @@ jobs:
       - name: Boot it and run the test
         env:
           MODE: fast
-          SAMPLES: '40'
-          INTERVAL: '15'
-          MEM: '1024'
+          SAMPLES: ${{ inputs.samples }}
+          INTERVAL: ${{ inputs.interval }}
+          MEM: ${{ inputs.mem }}
           EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
