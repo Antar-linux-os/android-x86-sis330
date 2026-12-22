@@ -4,6 +4,37 @@ Status: P1 started 2026-12-22. Nothing here is in a published image and nothing
 will be until an image exists in which the driver can fail without changing what
 the machine does today.
 
+**Where it stands, measured, 2026-12-23:** the module builds, loads through
+`hw_get_module`, allocates, and does not break anything when it is merely
+present - the test image ships it in `/lib/hw/` and still selects the stock
+module. Selecting it is what does not work yet: with
+`ro.hardware.gralloc=sis330`, SurfaceFlinger loads this module, and the boot dies
+in EGL before a single frame is drawn. The chain, from the guest's own log:
+
+```
+D libEGL  : loaded /vendor/lib/egl/libGLES_mesa.so
+W EGL-MAIN: fail to get drm fd
+W libEGL  : eglInitialize(...) failed (EGL_NOT_INITIALIZED)
+W SurfaceFlinger: no suitable EGLConfig found, trying a simpler query
+F SurfaceFlinger: no suitable EGLConfig found, giving up
+```
+
+This image's EGL driver is mesa, and mesa asks the gralloc module for a DRM file
+descriptor through android-x86's private `perform()` op `0x40000002`. A gralloc
+that does not answer it takes the compositor down with it. This module answers it
+now (by asking the stock module, so the answer is the image's own), and that was
+not enough: there is no `/dev/dri` in QEMU at all, `eglInitialize` still fails,
+and naming `ro.hardware.egl=swiftshader` did not bring the boot back either. Two
+further things were ruled out on the way, both real bugs that are fixed: the
+framebuffer node is `/dev/graphics/fb0` and not `/dev/fb0`, and a framebuffer
+whose depth does not match the buffer must be converted or refused, never copied
+across.
+
+So the open question is EGL, not the engine: until SurfaceFlinger can start with
+this module selected, nothing here can be measured, and the module stays
+unselected on purpose. The 16 bpp framebuffer also means the engine cannot do the
+per-frame copy even once the boot is fixed - see "What this is and is not".
+
 ## What this is and is not
 
 Is: a gralloc0 module that allocates Android graphics buffers in the card's VRAM
