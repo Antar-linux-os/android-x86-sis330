@@ -685,6 +685,44 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
         return -ENODEV;
     }
 
+    /* Ask the framebuffer for 32 bpp and report RGBA_8888.
+     *
+     * This is not cosmetic. SurfaceFlinger's render engine is SwiftShader in
+     * this image, and its EGL configs carry EGL_NATIVE_VISUAL_ID 1
+     * (RGBA_8888) only. SurfaceFlinger asks for a config whose visual id
+     * equals the framebuffer format; when that format is RGB_565 it logs
+     * "Trying a simpler query for non-RGBA_8888", finds nothing, and calls
+     * LOG_ALWAYS_FATAL - "no suitable EGLConfig found, giving up" - which
+     * kills the compositor and with it the boot. A 16 bpp framebuffer is
+     * therefore not usable by this image's SurfaceFlinger at all, whatever
+     * gralloc it goes through.
+     *
+     * The kernel framebuffer starts at 16 bpp here, so ask for 32 and re-read.
+     * If the driver will not take it, hand FB0 to the stock module rather than
+     * present a format SurfaceFlinger cannot use. */
+    {
+        struct fb_var_screeninfo want = var;
+        want.bits_per_pixel = 32;
+        want.xres_virtual = want.xres;
+        want.yres_virtual = want.yres;
+        want.activate = FB_ACTIVATE_NOW;
+        if (ioctl(fd, FBIOPUT_VSCREENINFO, &want) == 0) {
+            if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0 ||
+                ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) {
+                ALOGE("%s: re-read after mode set failed: %s", fb_path, strerror(errno));
+            }
+        } else {
+            ALOGW("%s: will not take 32 bpp: %s", fb_path, strerror(errno));
+        }
+    }
+
+    if (var.bits_per_pixel != 32) {
+        ALOGW("%s: only %u bpp available; SurfaceFlinger needs 32, handing FB0 over",
+              fb_path, var.bits_per_pixel);
+        close(fd);
+        return delegate_fb(device);
+    }
+
     fb = (sis_fb_device_t*)calloc(1, sizeof(*fb));
     if (!fb) { close(fd); return -ENOMEM; }
 
@@ -711,8 +749,8 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     *(uint32_t*)&fb->device.width = var.xres;
     *(uint32_t*)&fb->device.height = var.yres;
     *(int*)&fb->device.stride = (int)(fix.line_length / (var.bits_per_pixel / 8));
-    *(int*)&fb->device.format = (fb->bpp == 2) ? HAL_PIXEL_FORMAT_RGB_565
-                                               : HAL_PIXEL_FORMAT_RGBA_8888;
+    *(int*)&fb->device.format = (fb->bpp == 4) ? HAL_PIXEL_FORMAT_RGBA_8888
+                                               : HAL_PIXEL_FORMAT_RGB_565;
     *(float*)&fb->device.xdpi = 160.0f;
     *(float*)&fb->device.ydpi = 160.0f;
     *(float*)&fb->device.fps = 60.0f;
@@ -726,8 +764,8 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     fb->device.dump = NULL;
     fb->device.enableScreen = fb_enable_screen;
 
-    ALOGI("%s: %ux%u, %d bpp, pitch %d", fb_path, var.xres, var.yres,
-          var.bits_per_pixel, fb->pitch);
+    ALOGI("%s: %ux%u, %d bpp, pitch %d, format %d", fb_path, var.xres, var.yres,
+          var.bits_per_pixel, fb->pitch, *(int*)&fb->device.format);
     *device = (hw_device_t*)&fb->device;
     return 0;
 }
