@@ -40,7 +40,7 @@ if [ -n "$NDK" ] && [ -d "$NDK" ]; then
     fi
     # The test that runs in the guest: it dlopen()s libhardware, so it needs no
     # link against it.
-    "$CC" --target=i686-linux-android27 $CFLAGS \
+    "$CC" --target=i686-linux-android27 $CFLAGS -I"$HERE" \
         -o "$OUT/sis330-hwtest" "$HERE/test/hw_get_module_test.c" -ldl
     echo "=== built $OUT/gralloc.sis330.so and $OUT/sis330-hwtest"
     file "$OUT/gralloc.sis330.so" "$OUT/sis330-hwtest" || true
