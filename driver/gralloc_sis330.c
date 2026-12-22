@@ -57,6 +57,7 @@
  * SurfaceFlinger then aborts with "no suitable EGLConfig found, giving up"
  * before it ever draws a frame. That is why they are answered here. */
 #define SIS_PERFORM_GET_DRM_FD   0x80000002
+#define SIS_PERFORM_GET_DRM_FD_X86 0x40000002  /* the form this image's gralloc uses */
 #define SIS_PERFORM_GET_DRM_MAGIC 0x80000003
 #define SIS_PERFORM_AUTH_DRM_MAGIC 0x80000004
 #define SIS_PERFORM_ENTER_VT     0x80000005
@@ -461,6 +462,42 @@ static int sis_unlock(gralloc_module_t const* module, buffer_handle_t handle)
     return 0;
 }
 
+/* The stock gralloc module, loaded once, only to be asked questions this
+ * module does not have its own answer to. Nothing is allocated through it. */
+static hw_module_t* stock_module(void)
+{
+    static hw_module_t* cached;
+    static int tried;
+    static const char* const kStock[] = {
+        "/vendor/lib/hw/gralloc.default.so",
+        "/system/lib/hw/gralloc.default.so",
+        "/odm/lib/hw/gralloc.default.so",
+    };
+    size_t i;
+
+    if (tried) return cached;
+    tried = 1;
+    for (i = 0; i < sizeof(kStock) / sizeof(kStock[0]); i++) {
+        void* lib = dlopen(kStock[i], RTLD_NOW);
+        hw_module_t* mod;
+        if (!lib) continue;
+        mod = (hw_module_t*)dlsym(lib, HAL_MODULE_INFO_SYM_AS_STR);
+        if (!mod || !mod->methods) continue;
+        if (strcmp(mod->id, GRALLOC_HARDWARE_MODULE_ID) != 0) continue;
+        cached = mod;
+        break;
+    }
+    return cached;
+}
+
+/* Ask the stock module for the DRM fd. Returns 0 and sets *fd on success. */
+static int stock_perform_drm_fd(int* fd)
+{
+    gralloc_module_t* mod = (gralloc_module_t*)stock_module();
+    if (!mod || !mod->perform) return -ENODEV;
+    return mod->perform(mod, SIS_PERFORM_GET_DRM_FD_X86, fd);
+}
+
 static int sis_perform(gralloc_module_t const* module, int operation, ...)
 {
     va_list ap;
@@ -478,17 +515,29 @@ static int sis_perform(gralloc_module_t const* module, int operation, ...)
         }
         break;
     }
-    case SIS_PERFORM_GET_DRM_FD: {
-        /* perform(mod, op, int* fd); the caller owns and closes the fd. */
+    case SIS_PERFORM_GET_DRM_FD:
+    case SIS_PERFORM_GET_DRM_FD_X86: {
+        /* perform(mod, op, int* fd); the caller owns and closes the fd.
+         *
+         * The answer is the stock module's, not ours. This image's gralloc is
+         * what Mesa's EGL was written against: it decides where the DRM fd
+         * comes from (a node, or nothing at all on a machine with no DRM) and
+         * whatever it answers is what EGL expects. Guessing here is how the
+         * boot died: answering -EINVAL made eglInitialize fail and took
+         * SurfaceFlinger with it. */
         int* out = va_arg(ap, int*);
-        int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
-        if (fd < 0) fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
-        if (!out) {
-            if (fd >= 0) close(fd);
+        int fd = -1;
+        int sfd = stock_perform_drm_fd(&fd);
+        if (sfd == 0) {
+            if (out) *out = fd;
+            ALOGI("perform(0x%08x): drm fd %d from the stock module", operation, fd);
+            rc = 0;
             break;
         }
-        *out = fd;   /* -1 when there is no DRM device, which is what a module
-                      * with no DRM backend answers too */
+        fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+        if (fd < 0) fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+        if (out) *out = fd;
+        ALOGI("perform(0x%08x): drm fd %d (no stock module to ask)", operation, fd);
         rc = 0;
         break;
     }
