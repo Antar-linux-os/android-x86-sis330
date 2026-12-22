@@ -680,6 +680,9 @@ static hw_module_methods_t sis_methods = {
     .open = sis_open,
 };
 
+/* The NDK compiles shared objects with hidden visibility by default, so the one
+ * symbol libhardware dlsym()s has to say out loud that it is exported. */
+__attribute__((visibility("default")))
 gralloc_module_t HAL_MODULE_INFO_SYM = {
     .common = {
         .tag = HARDWARE_MODULE_TAG,
