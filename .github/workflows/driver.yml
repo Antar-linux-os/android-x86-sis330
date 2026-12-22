@@ -70,3 +70,80 @@ jobs:
           name: gralloc-sis330
           path: driver/out/
           if-no-files-found: error
+
+  # Does the image still work with the driver in it? QEMU has no SiS chip, so
+  # this proves the fallback path and the loader behaviour, nothing about the
+  # engine: hw_get_module("gralloc") must still return the stock module,
+  # hw_get_module_by_class("gralloc", "sis330") must return ours, and through
+  # ours an allocation, a lock, a write and a free must all succeed on the
+  # system-memory path.
+  boot-test:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full squashfs-tools xorriso e2fsprogs \
+            mtools isolinux syslinux-common syslinux-utils qemu-system-x86 socat \
+            imagemagick python3
+
+      - name: Cache the official base ISO
+        uses: actions/cache@v4
+        with:
+          path: android-x86-8.1-r6.iso
+          key: android-x86-8.1-r6-iso
+
+      - name: Fetch the module and the test
+        uses: actions/download-artifact@v4
+        with:
+          name: gralloc-sis330
+          path: driver/out
+
+      - name: Build a test image carrying them
+        env:
+          WITH_DRIVER: '1'
+        run: |
+          ls -l driver/out
+          ./build.sh
+
+      - name: Check the image carries them
+        run: |
+          set -euo pipefail
+          7z x -y -oiso-check out/android-x86-8.1-r6-sis330.iso >/dev/null
+          rm -rf 'iso-check/[BOOT]'
+          7z x -y -oiso-check-sfs iso-check/system.sfs >/dev/null
+          unsquashfs -l iso-check-sfs/system.img 2>/dev/null | head -5 || true
+          cat out/build-info.txt
+
+      - name: Boot it and run the test
+        env:
+          MODE: fast
+          SAMPLES: '40'
+          INTERVAL: '15'
+          MEM: '1024'
+          EXTRA_CMDS: '/bin/sis330-hwtest'
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
+
+      - name: Print what the guest said
+        if: always()
+        run: |
+          echo "===== interrogation.txt"
+          sed -n '/sis330-hwtest/,/ALL PASSED\|FAILED/p' vm/interrogation.txt || true
+          echo "===== full tail"
+          tail -60 vm/interrogation.txt || true
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: driver-boot-test
+          path: |
+            vm/interrogation.txt
+            vm/serial.log
+            vm/*.png
+            out/build-info.txt
+          if-no-files-found: warn
