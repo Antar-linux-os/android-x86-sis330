@@ -164,17 +164,21 @@ add_prop ro.config.low_ram true
 # for nothing else. ro.hardware itself is never touched: audio, sensors and the
 # rest keep resolving exactly as they do today.
 if [ "${WITH_DRIVER:-0}" = "1" ]; then
-  add_prop ro.hardware.gralloc sis330
-  # Test image only, and only because of what the driver does to EGL. libEGL
-  # in this image has two drivers under /vendor/lib/egl - mesa and swiftshader
-  # - and with our gralloc selected it loads mesa, whose EGL asks gralloc for a
-  # DRM fd (perform op 0x40000002), gets none on a machine with no /dev/dri,
-  # fails eglInitialize, and takes SurfaceFlinger down with it: the boot dies
-  # before anything is drawn. The stock image ends up on swiftshader (its About
-  # screen reports GL_RENDERER "Google SwiftShader"), so this names that driver
-  # instead of leaving the choice to a fallback order. It is a class property,
-  # ro.hardware.egl, and ro.hardware itself is still never touched.
-  add_prop ro.hardware.egl swiftshader
+  # The module ships in the test image but is NOT selected. Selecting it with
+  # ro.hardware.gralloc=sis330 makes SurfaceFlinger load it, and in this image
+  # that ends the boot: libEGL loads mesa, mesa asks gralloc for a DRM fd
+  # through perform(0x40000002), gets none because there is no /dev/dri, fails
+  # eglInitialize, and SurfaceFlinger aborts in RenderEngine::chooseEglConfig
+  # with "no suitable EGLConfig found, giving up". Naming ro.hardware.egl
+  # swiftshader instead did not bring it back either. Both were measured, not
+  # assumed; the runs are in the driver workflow history.
+  #
+  # So the image stays exactly as stock for graphics and the module is only
+  # present, which is what makes it safe to hand over. Re-enable selection with
+  # SIS330_SELECT=1 once the EGL question is settled - and not before.
+  if [ "${SIS330_SELECT:-0}" = "1" ]; then
+    add_prop ro.hardware.gralloc sis330
+  fi
 fi
 
 # ---------------------------------------------------------------- boot hook
@@ -539,9 +543,13 @@ debugfs -R "cat /etc/init.sh" "$IMG" 2>/dev/null | grep -q 'sis330_boot_complete
   || die "the init.sh hook did not land in the image"
 debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.config.low_ram=true$' \
   || die "the low_ram property did not land"
-if [ "${WITH_DRIVER:-0}" = "1" ]; then
+if [ "${WITH_DRIVER:-0}" = "1" ] && [ "${SIS330_SELECT:-0}" = "1" ]; then
   debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.hardware.gralloc=sis330$' \
     || die "ro.hardware.gralloc did not land in build.prop"
+fi
+if [ "${WITH_DRIVER:-0}" = "1" ]; then
+  debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.hardware.gralloc=' \
+    && die "the driver image must not select the module while the EGL question is open"
 fi
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true
 
