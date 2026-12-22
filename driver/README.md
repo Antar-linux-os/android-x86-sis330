@@ -6,14 +6,29 @@ the machine does today.
 
 ## What this is and is not
 
-Is: a gralloc0 module that allocates Android graphics buffers in the card's VRAM,
-and an HWC1 module that composites opaque layers with the card's 2D engine
-instead of the CPU.
+Is: a gralloc0 module that allocates Android graphics buffers in the card's VRAM
+and presents frames through the card's 2D engine instead of copying them with the
+CPU.
 
-Is not: 3D, video decode, or page flips. Apps still draw with SwiftShader; the
-win is composition and presentation, which is what makes the desktop feel like a
-desktop rather than a slideshow. Video stays CPU-bound because this chip has no
-decoder Android can reach.
+Is not: hardware composition. **Composition stays on SwiftShader.** This image
+has no composer service: no composer binary in `/system/bin`, no composer `.ini`
+in `/system/etc/init`, and no HWC or composer module in `/system/lib/hw` - the
+only things there are gralloc.sis330.so and the audio, camera, gps, lights, power
+and keystore modules. `dumpsys SurfaceFlinger` in the guest answers "Can't find
+service: SurfaceFlinger". So there is nothing that would load an HWC1 module, and
+`HWC2On1Adapter` would have no service to run it in. Building that service needs
+an AOSP tree and `hidl-gen`, which this work does not have.
+
+So the claim is the smaller, true one: the composition SurfaceFlinger produces is
+still made on the CPU by SwiftShader, but the copy of that composition into the
+framebuffer - roughly 1.5 MB per frame at 1024x768x16, on the CPU, every frame -
+is done by the engine instead, because the composition target is allocated in
+VRAM and the engine blits it in place. That removes a per-frame CPU copy and the
+cache damage it does. It does not make the desktop composited by hardware, and
+the README should not be read as claiming it does.
+
+Is not: 3D, video decode, or page flips. Video stays CPU-bound because this chip
+has no decoder Android can reach.
 
 ## The three pieces
 
@@ -29,11 +44,15 @@ decoder Android can reach.
    process is not allowed to open it - it allocates from system memory exactly
    like `gralloc.default` and every code path falls back to the CPU.
 
-3. **`hwcomposer.sis330.so`.** An HWC1 module bridged into the image's existing
-   HWC2 world through `HWC2On1Adapter`. For each frame it fills or copies opaque
-   layers into the visible framebuffer with the engine and hands every blended
-   layer to client composition, because the engine has one colour depth per
-   operation and no alpha blending that anyone has proven on this chip.
+3. **The presentation path inside the same module.** SurfaceFlinger asks gralloc
+   for the framebuffer device (`GRALLOC_HARDWARE_FB0`) and posts to it, so the
+   module that allocates the composition target also presents it. `post()` asks
+   the engine to copy from the buffer's VRAM offset to the visible framebuffer
+   when both ends are in VRAM, and does what the image does today otherwise.
+
+   There is no third module. An HWC1 module would have no host in this image: no
+   composer service exists to load it (see above). Writing one now would be code
+   nothing calls.
 
 ## Why the buffers have to be in VRAM
 
@@ -88,8 +107,9 @@ as it does now. That is also why the module is selected by name and not by
 - **P1a** gralloc: allocation, registerBuffer/lock/unlock, the fb post path, and
   the fallback. Test: loads, allocates, does not crash, and with the card absent
   the image behaves exactly as before.
-- **P1b** HWC1 through HWC2On1Adapter: opaque fill and copy with the engine,
-  everything else client-composited.
+- **P1b** presentation through the engine: HW_FB buffers allocated in VRAM and
+  the per-frame copy into the framebuffer done by the engine in `post()`.
+  Composition itself stays with SwiftShader - see "What this is and is not".
 - **P1c** prove it on the machine with the card in it. QEMU has no SiS chip, so
   no test here can prove the engine path; the most a QEMU run can say is that the
   module loads, allocates and does not break the software path.
