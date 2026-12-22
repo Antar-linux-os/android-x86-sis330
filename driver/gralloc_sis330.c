@@ -543,10 +543,24 @@ static int fb_post(framebuffer_device_t* dev, buffer_handle_t buffer)
         src = (const uint8_t*)p;
     }
 
-    /* Same copy gralloc.default does, with the source stride and the
-     * destination pitch both honoured. The engine version of this - one BITBLT
-     * from the buffer's VRAM offset to the visible surface - is P1b, and only
-     * once the engine path has been proven on the card. */
+    /* If both ends are in VRAM, the engine does the copy: one BITBLT from the
+     * buffer's offset to the visible surface at 0, instead of a megabyte and a
+     * half through the CPU every frame. If the engine is not there, or the
+     * command does not complete, this falls through to the same memcpy
+     * gralloc.default does - post() must never fail because of the engine. */
+    if (h_get(sh, IDX_VRAM_OFFSET) != (int)SIS_NO_VRAM && g_vram.engine.mmio) {
+        int bpp_src = bytes_per_pixel(h_get(sh, IDX_FORMAT));
+        int engine_bpp = (fb->bpp == 2) ? 16 : (fb->bpp == 4 ? 32 : 0);
+        int pitch_bytes = fb->pitch;
+        if (engine_bpp && bpp_src * 8 == engine_bpp) {
+            int rc = sis330_copy(&g_vram.engine,
+                                 (uint32_t)h_get(sh, IDX_VRAM_OFFSET), 0,
+                                 pitch_bytes, engine_bpp,
+                                 0, 0, 0, 0, w, hgt);
+            if (rc == 0) return 0;
+            ALOGW("engine copy failed (%d) - copying with the CPU", rc);
+        }
+    }
     {
         int y;
         int src_stride = stride * bpp;
