@@ -1,0 +1,701 @@
+/*
+ * gralloc.sis330: a gralloc0 module for Android-x86 on a SiS 330 (Xabre).
+ *
+ * Buffers live in the card's VRAM when it can be reached, so the 2D engine can
+ * composite them later without a copy. When it cannot - no card, no
+ * /dev/sis330, an unknown format, no room - every path falls back to what the
+ * image does today: ashmem, and the CPU copy into /dev/fb0 that gralloc.default
+ * already does. A machine with this module installed and failing must behave
+ * exactly as it does without it.
+ *
+ * Why /dev/sis330 and not /dev/mem: an app process cannot open /dev/mem or
+ * /dev/fb0, but it can open a world-readable device node whose mmap covers the
+ * card's VRAM. That node is the small sis330mm module (tools/sis2d/sis330mm.c).
+ *
+ * The engine register map and the fill/copy sequence are BSD-3-Clause, from
+ * xf86-video-sis; see sis330_engine.h for the notice. Nothing here is taken
+ * from the kernel's GPL-2 sisfb driver.
+ */
+
+#include <android/log.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <linux/fb.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include "include/hal_abi.h"
+#include "sis330_engine.h"
+
+#define LOG_TAG "gralloc.sis330"
+#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define ALOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+
+#define SIS_HANDLE_MAGIC 0x53333330  /* "S330" */
+#define SIS_NO_VRAM      0xFFFFFFFFu
+
+#define SIS330_DEV        "/dev/sis330"
+#define SIS330_MMAP_MMIO  0
+#define SIS330_MMAP_VRAM  0x10000000
+
+/* VRAM allocation granularity. 64 KB keeps the bitmap small and suits both the
+ * engine and the display controller. */
+#define VRAM_BLOCK 0x10000u
+/* The visible framebuffer starts at VRAM offset 0 and is never handed out. */
+#define VRAM_RESERVED (2u << 20)
+
+/* ---------------------------------------------------------------- handle ---
+ * Everything Android must understand travels as ints after the descriptors, so
+ * the handle means the same thing in every process: a VRAM offset, or an
+ * ashmem fd. The rest is bookkeeping.
+ */
+enum {
+    IDX_WIDTH = 0,
+    IDX_HEIGHT,
+    IDX_FORMAT,
+    IDX_USAGE,
+    IDX_STRIDE,
+    IDX_VRAM_OFFSET,
+    IDX_SIZE,
+    IDX_MAGIC,
+    IDX_COUNT
+};
+
+typedef struct sis_handle {
+    native_handle_t base;   /* data[] follows */
+} sis_handle_t;
+
+static int h_get(const sis_handle_t* sh, int idx)
+{
+    return sh->base.data[sh->base.numFds + idx];
+}
+
+static void h_set(sis_handle_t* sh, int idx, int v)
+{
+    sh->base.data[sh->base.numFds + idx] = v;
+}
+
+static int h_fd(const sis_handle_t* sh)
+{
+    return sh->base.numFds ? sh->base.data[0] : -1;
+}
+
+static int h_valid(const sis_handle_t* sh)
+{
+    if (!sh) return 0;
+    if (sh->base.version != (int)sizeof(native_handle_t)) return 0;
+    if (sh->base.numInts < IDX_COUNT) return 0;
+    return h_get(sh, IDX_MAGIC) == SIS_HANDLE_MAGIC;
+}
+
+/* ---------------------------------------------------------------- VRAM ----- */
+typedef struct sis_vram {
+    int inited;
+    int ok;
+    int fd;
+    uint32_t vram_phys;
+    uint32_t vram_len;
+    uint8_t* vram;
+    uint8_t* bitmap;
+    uint32_t nblocks;
+    uint32_t reserved_blocks;
+    sis330_engine_t engine;
+} sis_vram_t;
+
+static sis_vram_t g_vram;
+
+static int sis_vram_init(void)
+{
+    char buf[128];
+    ssize_t n;
+    unsigned mmio_phys = 0, vram_phys = 0, vram_len = 0;
+
+    if (g_vram.inited) return g_vram.ok;
+    g_vram.inited = 1;
+    g_vram.fd = -1;
+    g_vram.ok = 0;
+
+    g_vram.fd = open(SIS330_DEV, O_RDWR | O_CLOEXEC);
+    if (g_vram.fd < 0) {
+        ALOGI("%s: not available (%s) - system memory only", SIS330_DEV, strerror(errno));
+        return 0;
+    }
+    n = read(g_vram.fd, buf, sizeof(buf) - 1);
+    if (n <= 0) {
+        ALOGW("%s: read failed (%s) - system memory only", SIS330_DEV, strerror(errno));
+        goto fail;
+    }
+    buf[n] = 0;
+    if (sscanf(buf, "%x %x %x", &mmio_phys, &vram_phys, &vram_len) != 3 || vram_len < (4u << 20)) {
+        ALOGW("%s: unexpected answer '%s' - system memory only", SIS330_DEV, buf);
+        goto fail;
+    }
+    g_vram.vram_phys = vram_phys;
+    g_vram.vram_len = vram_len;
+
+    void* v = mmap(NULL, vram_len, PROT_READ | PROT_WRITE, MAP_SHARED,
+                   g_vram.fd, SIS330_MMAP_VRAM);
+    if (v == MAP_FAILED) {
+        ALOGW("VRAM mmap failed (%s) - system memory only", strerror(errno));
+        goto fail;
+    }
+    g_vram.vram = (uint8_t*)v;
+
+    void* m = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED,
+                   g_vram.fd, SIS330_MMAP_MMIO);
+    if (m == MAP_FAILED) {
+        ALOGW("MMIO mmap failed (%s) - VRAM without the engine", strerror(errno));
+        g_vram.engine.mmio = NULL;
+    } else {
+        g_vram.engine.mmio = (volatile uint8_t*)m;
+        g_vram.engine.vram_base_phys = vram_phys;
+        g_vram.engine.vram_len = vram_len;
+    }
+
+    g_vram.nblocks = vram_len / VRAM_BLOCK;
+    g_vram.bitmap = (uint8_t*)calloc((g_vram.nblocks + 7) / 8, 1);
+    if (!g_vram.bitmap) {
+        munmap(g_vram.vram, g_vram.vram_len);
+        g_vram.vram = NULL;
+        goto fail;
+    }
+    g_vram.reserved_blocks = VRAM_RESERVED / VRAM_BLOCK;
+    if (g_vram.reserved_blocks >= g_vram.nblocks) {
+        ALOGW("VRAM is %u KB, smaller than the visible framebuffer - not using it", vram_len / 1024);
+        free(g_vram.bitmap); g_vram.bitmap = NULL;
+        munmap(g_vram.vram, g_vram.vram_len); g_vram.vram = NULL;
+        goto fail;
+    }
+
+    g_vram.ok = 1;
+    ALOGI("VRAM %u KB at phys 0x%x, %u blocks, engine %s",
+          vram_len / 1024, vram_phys, g_vram.nblocks,
+          g_vram.engine.mmio ? "available" : "unavailable");
+    return 1;
+
+fail:
+    if (g_vram.fd >= 0) { close(g_vram.fd); g_vram.fd = -1; }
+    return 0;
+}
+
+static uint32_t sis_vram_alloc(size_t size)
+{
+    uint32_t need, start = 0, i, run = 0;
+
+    if (!g_vram.ok || size == 0) return SIS_NO_VRAM;
+    need = (uint32_t)((size + VRAM_BLOCK - 1) / VRAM_BLOCK);
+    if (need == 0 || need > g_vram.nblocks) return SIS_NO_VRAM;
+    for (i = g_vram.reserved_blocks; i < g_vram.nblocks; i++) {
+        if (g_vram.bitmap[i >> 3] & (1u << (i & 7))) { run = 0; continue; }
+        if (run == 0) start = i;
+        if (++run == need) {
+            for (i = start; i < start + need; i++)
+                g_vram.bitmap[i >> 3] |= (uint8_t)(1u << (i & 7));
+            return start * VRAM_BLOCK;
+        }
+    }
+    return SIS_NO_VRAM;
+}
+
+static void sis_vram_free(uint32_t offset, size_t size)
+{
+    uint32_t first, n, i;
+
+    if (!g_vram.ok || offset == SIS_NO_VRAM || offset % VRAM_BLOCK) return;
+    first = offset / VRAM_BLOCK;
+    n = (uint32_t)((size + VRAM_BLOCK - 1) / VRAM_BLOCK);
+    for (i = first; i < first + n && i < g_vram.nblocks; i++)
+        g_vram.bitmap[i >> 3] &= (uint8_t)~(1u << (i & 7));
+}
+
+/* Map VRAM in the calling process. */
+static uint8_t* sis_vram_map_here(void)
+{
+    void* p;
+
+    if (g_vram.vram) return g_vram.vram;
+    if (g_vram.fd < 0) return NULL;
+    p = mmap(NULL, g_vram.vram_len, PROT_READ | PROT_WRITE, MAP_SHARED,
+             g_vram.fd, SIS330_MMAP_VRAM);
+    if (p == MAP_FAILED) {
+        ALOGW("VRAM mmap in this process failed (%s)", strerror(errno));
+        return NULL;
+    }
+    g_vram.vram = (uint8_t*)p;
+    return g_vram.vram;
+}
+
+/* ---------------------------------------------------------------- ashmem --- */
+#define ASHMEM_DEVICE   "/dev/ashmem"
+#define ASHMEM_NAME_LEN 256
+#define ASHMEM_SET_NAME _IOW('a', 1, char[ASHMEM_NAME_LEN])
+#define ASHMEM_SET_SIZE _IOW('a', 3, size_t)
+
+static int ashmem_create(const char* name, size_t size)
+{
+    int fd = open(ASHMEM_DEVICE, O_RDWR | O_CLOEXEC);
+    char n[ASHMEM_NAME_LEN];
+
+    if (fd < 0) return -1;
+    snprintf(n, sizeof(n), "%s", name ? name : "sis330");
+    if (ioctl(fd, ASHMEM_SET_NAME, n) < 0 || ioctl(fd, ASHMEM_SET_SIZE, size) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* ---------------------------------------------------------------- helpers -- */
+static int bytes_per_pixel(int format)
+{
+    switch (format) {
+    case HAL_PIXEL_FORMAT_RGBA_8888:
+    case HAL_PIXEL_FORMAT_RGBX_8888:
+    case HAL_PIXEL_FORMAT_BGRA_8888:
+        return 4;
+    case HAL_PIXEL_FORMAT_RGB_565:
+        return 2;
+    case HAL_PIXEL_FORMAT_RGB_888:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+static int engine_ok_for(int format)
+{
+    return format == HAL_PIXEL_FORMAT_RGB_565 ||
+           format == HAL_PIXEL_FORMAT_RGBA_8888 ||
+           format == HAL_PIXEL_FORMAT_RGBX_8888;
+}
+
+/* ---------------------------------------------------------------- alloc ---- */
+static int sis_alloc(alloc_device_t* dev, int w, int h, int format, int usage,
+                     buffer_handle_t* handle, int* stride)
+{
+    int bpp, st, fd = -1, numFds;
+    size_t size, hsize;
+    uint32_t vram_offset = SIS_NO_VRAM;
+    sis_handle_t* sh;
+
+    (void)dev;
+    if (!handle || !stride) return -EINVAL;
+    if (w <= 0 || h <= 0) return -EINVAL;
+    bpp = bytes_per_pixel(format);
+    if (bpp == 0) {
+        ALOGE("unsupported format 0x%x for %dx%d", format, w, h);
+        return -EINVAL;
+    }
+
+    st = (w + 15) & ~15;
+    size = (size_t)st * (size_t)h * (size_t)bpp;
+
+    if (sis_vram_init() && engine_ok_for(format))
+        vram_offset = sis_vram_alloc(size);
+
+    if (vram_offset == SIS_NO_VRAM) {
+        fd = ashmem_create("sis330", size);
+        if (fd < 0) {
+            ALOGE("ashmem allocation of %zu bytes failed: %s", size, strerror(errno));
+            return -ENOMEM;
+        }
+    }
+
+    numFds = (fd >= 0) ? 1 : 0;
+    hsize = sizeof(native_handle_t) + sizeof(int) * (size_t)(numFds + IDX_COUNT);
+    sh = (sis_handle_t*)calloc(1, hsize);
+    if (!sh) {
+        if (fd >= 0) close(fd);
+        sis_vram_free(vram_offset, size);
+        return -ENOMEM;
+    }
+    sh->base.version = (int)sizeof(native_handle_t);
+    sh->base.numFds = numFds;
+    sh->base.numInts = IDX_COUNT;
+    if (numFds) sh->base.data[0] = fd;
+    h_set(sh, IDX_WIDTH, w);
+    h_set(sh, IDX_HEIGHT, h);
+    h_set(sh, IDX_FORMAT, format);
+    h_set(sh, IDX_USAGE, usage);
+    h_set(sh, IDX_STRIDE, st);
+    h_set(sh, IDX_VRAM_OFFSET, (int)vram_offset);
+    h_set(sh, IDX_SIZE, (int)size);
+    h_set(sh, IDX_MAGIC, SIS_HANDLE_MAGIC);
+
+    *handle = (buffer_handle_t)&sh->base;
+    *stride = st;
+    return 0;
+}
+
+static int sis_free(alloc_device_t* dev, buffer_handle_t handle)
+{
+    sis_handle_t* sh = (sis_handle_t*)handle;
+
+    (void)dev;
+    if (!h_valid(sh)) return -EINVAL;
+    if (h_fd(sh) >= 0) close(h_fd(sh));
+    else sis_vram_free((uint32_t)h_get(sh, IDX_VRAM_OFFSET), (size_t)h_get(sh, IDX_SIZE));
+    h_set(sh, IDX_MAGIC, 0);
+    free(sh);
+    return 0;
+}
+
+/* ---------------------------------------------------------------- module --- */
+static int sis_register_buffer(gralloc_module_t const* module, buffer_handle_t handle)
+{
+    (void)module;
+    return h_valid((const sis_handle_t*)handle) ? 0 : -EINVAL;
+}
+
+static int sis_unregister_buffer(gralloc_module_t const* module, buffer_handle_t handle)
+{
+    (void)module; (void)handle;
+    return 0;
+}
+
+/* One mapping per buffer in this process. lock() maps on first use and
+ * unlock() leaves it; the table is what stops every lock from leaking a VMA. */
+#define LOCK_SLOTS 32
+static struct { const void* handle; void* vaddr; size_t size; } g_locks[LOCK_SLOTS];
+
+static void* lock_cache_get(const void* handle, size_t* size)
+{
+    int i;
+    for (i = 0; i < LOCK_SLOTS; i++) {
+        if (g_locks[i].handle == handle) {
+            if (size) *size = g_locks[i].size;
+            return g_locks[i].vaddr;
+        }
+    }
+    return NULL;
+}
+
+static void lock_cache_put(const void* handle, void* vaddr, size_t size)
+{
+    int i, free_slot = -1;
+    for (i = 0; i < LOCK_SLOTS; i++) {
+        if (g_locks[i].handle == handle) { g_locks[i].vaddr = vaddr; g_locks[i].size = size; return; }
+        if (!g_locks[i].handle && free_slot < 0) free_slot = i;
+    }
+    if (free_slot >= 0) { g_locks[free_slot].handle = handle; g_locks[free_slot].vaddr = vaddr; g_locks[free_slot].size = size; }
+}
+
+static int sis_lock(gralloc_module_t const* module, buffer_handle_t handle,
+                    int usage, int l, int t, int w, int h, void** vaddr)
+{
+    sis_handle_t* sh = (sis_handle_t*)handle;
+    int bpp;
+    uint8_t* base;
+
+    (void)module; (void)usage; (void)l; (void)t; (void)w; (void)h;
+    if (!vaddr || !h_valid(sh)) return -EINVAL;
+    bpp = bytes_per_pixel(h_get(sh, IDX_FORMAT));
+    if (bpp == 0) return -EINVAL;
+
+    if (h_get(sh, IDX_VRAM_OFFSET) != (int)SIS_NO_VRAM) {
+        base = sis_vram_map_here();
+        if (!base) return -ENODEV;
+        *vaddr = base + (uint32_t)h_get(sh, IDX_VRAM_OFFSET);
+        return 0;
+    }
+
+    if (h_fd(sh) < 0) return -EINVAL;
+    {
+        void* cached = lock_cache_get(handle, NULL);
+        if (cached) { *vaddr = cached; return 0; }
+    }
+    {
+        void* p = mmap(NULL, (size_t)h_get(sh, IDX_SIZE), PROT_READ | PROT_WRITE,
+                       MAP_SHARED, h_fd(sh), 0);
+        if (p == MAP_FAILED) return -errno;
+        lock_cache_put(handle, p, (size_t)h_get(sh, IDX_SIZE));
+        *vaddr = p;
+    }
+    return 0;
+}
+
+static int sis_unlock(gralloc_module_t const* module, buffer_handle_t handle)
+{
+    sis_handle_t* sh = (sis_handle_t*)handle;
+
+    (void)module;
+    if (!h_valid(sh)) return -EINVAL;
+    /* VRAM buffers live in a mapping shared by the whole process and stay
+     * mapped; ashmem buffers are mapped per lock and are not tracked here, so
+     * both are left alone. munmap is the caller's business through the fd. */
+    return 0;
+}
+
+static int sis_perform(gralloc_module_t const* module, int operation, ...)
+{
+    va_list ap;
+    int rc = -EINVAL;
+
+    (void)module;
+    va_start(ap, operation);
+    switch (operation) {
+    case GRALLOC_MODULE_PERFORM_GET_STRIDE: {
+        buffer_handle_t handle = va_arg(ap, buffer_handle_t);
+        int* out = va_arg(ap, int*);
+        if (handle && out && h_valid((const sis_handle_t*)handle)) {
+            *out = h_get((const sis_handle_t*)handle, IDX_STRIDE);
+            rc = 0;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    va_end(ap);
+    return rc;
+}
+
+static int sis_lock_ycbcr(gralloc_module_t const* module, buffer_handle_t handle,
+                          int usage, int l, int t, int w, int h, struct android_ycbcr* ycbcr)
+{
+    (void)module; (void)handle; (void)usage; (void)l; (void)t; (void)w; (void)h; (void)ycbcr;
+    return -EINVAL;   /* no YUV format is allocated by this module */
+}
+
+static int sis_lock_async(gralloc_module_t const* module, buffer_handle_t handle,
+                          int usage, int l, int t, int w, int h, void** vaddr, int fenceFd)
+{
+    if (fenceFd >= 0) close(fenceFd);
+    return sis_lock(module, handle, usage, l, t, w, h, vaddr);
+}
+
+static int sis_unlock_async(gralloc_module_t const* module, buffer_handle_t handle, int* fenceFd)
+{
+    if (fenceFd) *fenceFd = -1;
+    return sis_unlock(module, handle);
+}
+
+static int sis_lock_async_ycbcr(gralloc_module_t const* module, buffer_handle_t handle,
+                                int usage, int l, int t, int w, int h,
+                                struct android_ycbcr* ycbcr, int fenceFd)
+{
+    (void)module; (void)handle; (void)usage; (void)l; (void)t; (void)w; (void)h; (void)ycbcr;
+    if (fenceFd >= 0) close(fenceFd);
+    return -EINVAL;
+}
+
+/* ---------------------------------------------------------------- fb ------ */
+typedef struct sis_fb_device {
+    framebuffer_device_t device;
+    int fd;
+    uint8_t* map;
+    size_t map_len;
+    int pitch;
+    int bpp;
+} sis_fb_device_t;
+
+static int fb_post(framebuffer_device_t* dev, buffer_handle_t buffer)
+{
+    sis_fb_device_t* fb = (sis_fb_device_t*)dev;
+    sis_handle_t* sh = (sis_handle_t*)buffer;
+    const uint8_t* src;
+    int bpp, w, hgt, stride;
+    uint8_t* dst = fb->map;
+
+    if (!fb->map) return -ENODEV;
+    if (!h_valid(sh)) {
+        ALOGW("post: handle is not one of ours");
+        return -EINVAL;
+    }
+    bpp = bytes_per_pixel(h_get(sh, IDX_FORMAT));
+    if (bpp == 0) return -EINVAL;
+    w = h_get(sh, IDX_WIDTH);
+    hgt = h_get(sh, IDX_HEIGHT);
+    stride = h_get(sh, IDX_STRIDE);
+
+    if (h_get(sh, IDX_VRAM_OFFSET) != (int)SIS_NO_VRAM) {
+        uint8_t* base = sis_vram_map_here();
+        if (!base) return -ENODEV;
+        src = base + (uint32_t)h_get(sh, IDX_VRAM_OFFSET);
+    } else {
+        int fd = h_fd(sh);
+        if (fd < 0) return -EINVAL;
+        void* p = mmap(NULL, (size_t)h_get(sh, IDX_SIZE), PROT_READ, MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED) return -errno;
+        src = (const uint8_t*)p;
+    }
+
+    /* Same copy gralloc.default does, with the source stride and the
+     * destination pitch both honoured. The engine version of this - one BITBLT
+     * from the buffer's VRAM offset to the visible surface - is P1b, and only
+     * once the engine path has been proven on the card. */
+    {
+        int y;
+        int src_stride = stride * bpp;
+        int dst_stride = fb->pitch;
+        int line = w * bpp;
+        if (line > dst_stride) line = dst_stride;
+        for (y = 0; y < hgt && (size_t)(y * dst_stride + line) <= fb->map_len; y++)
+            memcpy(dst + y * dst_stride, src + y * src_stride, (size_t)line);
+    }
+    return 0;
+}
+
+static int fb_set_swap_interval(framebuffer_device_t* dev, int interval)
+{
+    (void)dev;
+    return interval == 0 ? 0 : -EINVAL;
+}
+
+static int fb_set_update_rect(framebuffer_device_t* dev, int l, int t, int w, int h)
+{
+    (void)dev; (void)l; (void)t; (void)w; (void)h;
+    return 0;
+}
+
+static int fb_composition_complete(framebuffer_device_t* dev)
+{
+    (void)dev;
+    return 0;
+}
+
+static int fb_enable_screen(framebuffer_device_t* dev, int enable)
+{
+    (void)dev; (void)enable;
+    return 0;
+}
+
+static int fb_close(hw_device_t* dev)
+{
+    sis_fb_device_t* fb = (sis_fb_device_t*)dev;
+    if (fb->map) munmap(fb->map, fb->map_len);
+    if (fb->fd >= 0) close(fb->fd);
+    free(fb);
+    return 0;
+}
+
+static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
+{
+    sis_fb_device_t* fb;
+    struct fb_fix_screeninfo fix;
+    struct fb_var_screeninfo var;
+    int fd;
+
+    fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        ALOGE("/dev/fb0: %s", strerror(errno));
+        return -ENODEV;
+    }
+    if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) {
+        ALOGE("/dev/fb0: FBIOGET_* failed: %s", strerror(errno));
+        close(fd);
+        return -ENODEV;
+    }
+
+    fb = (sis_fb_device_t*)calloc(1, sizeof(*fb));
+    if (!fb) { close(fd); return -ENOMEM; }
+
+    fb->fd = fd;
+    fb->map_len = fix.smem_len;
+    fb->pitch = (int)fix.line_length;
+    fb->bpp = (int)var.bits_per_pixel / 8;
+    fb->map = (uint8_t*)mmap(NULL, fb->map_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fb->map == MAP_FAILED) {
+        ALOGE("/dev/fb0: mmap failed: %s", strerror(errno));
+        close(fd);
+        free(fb);
+        return -ENODEV;
+    }
+
+    fb->device.common.tag = HARDWARE_DEVICE_TAG;
+    fb->device.common.version = 0;
+    fb->device.common.module = (hw_module_t*)module;
+    fb->device.common.close = fb_close;
+    /* The geometry fields are const in the ABI. The object itself lives in
+     * malloc'd memory, so writing through a cast is what every gralloc
+     * implementation does; the layout is the one in hal_abi.h. */
+    *(uint32_t*)&fb->device.flags = 0;
+    *(uint32_t*)&fb->device.width = var.xres;
+    *(uint32_t*)&fb->device.height = var.yres;
+    *(int*)&fb->device.stride = (int)(fix.line_length / (var.bits_per_pixel / 8));
+    *(int*)&fb->device.format = (fb->bpp == 2) ? HAL_PIXEL_FORMAT_RGB_565
+                                               : HAL_PIXEL_FORMAT_RGBA_8888;
+    *(float*)&fb->device.xdpi = 160.0f;
+    *(float*)&fb->device.ydpi = 160.0f;
+    *(float*)&fb->device.fps = 60.0f;
+    *(int*)&fb->device.minSwapInterval = 0;
+    *(int*)&fb->device.maxSwapInterval = 0;
+    *(int*)&fb->device.numFramebuffers = 2;
+    fb->device.setSwapInterval = fb_set_swap_interval;
+    fb->device.setUpdateRect = fb_set_update_rect;
+    fb->device.post = fb_post;
+    fb->device.compositionComplete = fb_composition_complete;
+    fb->device.dump = NULL;
+    fb->device.enableScreen = fb_enable_screen;
+
+    ALOGI("fb0: %ux%u, %d bpp, pitch %d", var.xres, var.yres, var.bits_per_pixel, fb->pitch);
+    *device = (hw_device_t*)&fb->device;
+    return 0;
+}
+
+/* ---------------------------------------------------------------- device --- */
+static int sis_alloc_close(hw_device_t* dev)
+{
+    free(dev);
+    return 0;
+}
+
+static int sis_alloc_open(const hw_module_t* module, hw_device_t** device)
+{
+    alloc_device_t* dev = (alloc_device_t*)calloc(1, sizeof(*dev));
+    if (!dev) return -ENOMEM;
+    dev->common.tag = HARDWARE_DEVICE_TAG;
+    dev->common.version = 0;
+    dev->common.module = (hw_module_t*)module;
+    dev->common.close = sis_alloc_close;
+    dev->alloc = sis_alloc;
+    dev->free = sis_free;
+    *device = (hw_device_t*)dev;
+    return 0;
+}
+
+static int sis_open(const hw_module_t* module, const char* id, hw_device_t** device)
+{
+    if (!id) return -EINVAL;
+    if (strcmp(id, GRALLOC_HARDWARE_GPU0) == 0) return sis_alloc_open(module, device);
+    if (strcmp(id, GRALLOC_HARDWARE_FB0) == 0) return sis_fb_open(module, device);
+    return -EINVAL;
+}
+
+static hw_module_methods_t sis_methods = {
+    .open = sis_open,
+};
+
+gralloc_module_t HAL_MODULE_INFO_SYM = {
+    .common = {
+        .tag = HARDWARE_MODULE_TAG,
+        .module_api_version = 1,
+        .hal_api_version = 0,
+        .id = GRALLOC_HARDWARE_MODULE_ID,
+        .name = "SiS 330 gralloc",
+        .author = "AntarLinuxOS",
+        .methods = &sis_methods,
+        .dso = NULL,
+        .reserved = {0},
+    },
+    .registerBuffer = sis_register_buffer,
+    .unregisterBuffer = sis_unregister_buffer,
+    .lock = sis_lock,
+    .unlock = sis_unlock,
+    .perform = sis_perform,
+    .lock_ycbcr = sis_lock_ycbcr,
+    .lockAsync = sis_lock_async,
+    .unlockAsync = sis_unlock_async,
+    .lockAsync_ycbcr = sis_lock_async_ycbcr,
+    .reserved_proc = {0},
+};

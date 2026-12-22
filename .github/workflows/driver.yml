@@ -1,0 +1,70 @@
+name: driver
+
+# Builds the SiS 330 gralloc module with the Android NDK, for the 32-bit x86
+# image. Manual only: nothing here publishes anything.
+#
+# What this can prove: that the module compiles and links against bionic with
+# the right target, and that its exported HAL symbol is where libhardware looks
+# for it. What it cannot prove: anything about the engine. QEMU has no SiS chip.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ndk:
+        description: 'NDK release to use'
+        type: string
+        default: 'r16b'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the NDK
+        uses: actions/cache@v4
+        with:
+          path: ndk
+          key: ndk-${{ inputs.ndk }}-linux-x86_64
+
+      - name: Fetch the NDK
+        run: |
+          set -euo pipefail
+          if [ ! -d ndk ]; then
+            curl -sSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${{ inputs.ndk }}-linux-x86_64.zip"
+            mkdir -p ndk
+            unzip -q ndk.zip -d ndk
+            mv ndk/android-ndk-*/* ndk/ && rmdir ndk/android-ndk-* || true
+          fi
+          ls ndk | head
+
+      - name: Build gralloc.sis330.so
+        env:
+          ANDROID_NDK_HOME: ${{ github.workspace }}/ndk
+        run: bash driver/build.sh
+
+      - name: Check the artifact is what Android will load
+        run: |
+          set -euo pipefail
+          f=driver/out/gralloc.sis330.so
+          test -f "$f"
+          file "$f"
+          # 32-bit x86 ELF shared object
+          file "$f" | grep -q 'ELF 32-bit LSB shared object, Intel 80386' \
+            || { echo "not a 32-bit x86 shared object"; exit 1; }
+          # The HAL entry point libhardware dlsym()s.
+          nm -D --defined-only "$f" | grep -q ' HAL_MODULE_INFO_SYM$' \
+            || { echo "HAL_MODULE_INFO_SYM is not exported"; exit 1; }
+          echo "=== exported symbols"
+          nm -D --defined-only "$f" | head -20
+
+      - name: Upload the module
+        uses: actions/upload-artifact@v4
+        with:
+          name: gralloc-sis330
+          path: driver/out/
+          if-no-files-found: error
