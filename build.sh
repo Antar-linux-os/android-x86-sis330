@@ -457,6 +457,20 @@ done
     echo 'sif /etc/sis330mm.ko uid 0'
     echo 'sif /etc/sis330mm.ko gid 0'
   fi
+  # Driver test image only (WITH_DRIVER=1): our gralloc next to the stock ones,
+  # and the hw_get_module test. Never in a published image.
+  if [ "${WITH_DRIVER:-0}" = "1" ] && [ -f "${DRIVER_OUT:-driver/out}/gralloc.sis330.so" ]; then
+    echo "write $PWD/${DRIVER_OUT:-driver/out}/gralloc.sis330.so /lib/hw/gralloc.sis330.so"
+    echo 'sif /lib/hw/gralloc.sis330.so mode 0100644'
+    echo 'sif /lib/hw/gralloc.sis330.so uid 0'
+    echo 'sif /lib/hw/gralloc.sis330.so gid 0'
+  fi
+  if [ "${WITH_DRIVER:-0}" = "1" ] && [ -f "${DRIVER_OUT:-driver/out}/sis330-hwtest" ]; then
+    echo "write $PWD/${DRIVER_OUT:-driver/out}/sis330-hwtest /bin/sis330-hwtest"
+    echo 'sif /bin/sis330-hwtest mode 0100755'
+    echo 'sif /bin/sis330-hwtest uid 0'
+    echo 'sif /bin/sis330-hwtest gid 0'
+  fi
   if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis2d-probe ]; then
     echo "write $PWD/files/test/sis2d-probe /etc/sis2d-probe"
     echo 'sif /etc/sis2d-probe mode 0100755'

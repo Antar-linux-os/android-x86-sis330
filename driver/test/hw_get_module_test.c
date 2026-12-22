@@ -1,0 +1,116 @@
+/*
+ * sis330-hwtest: does libhardware find our gralloc, and does the image still
+ * find the default one when ours is not asked for?
+ *
+ * This is the test for the property that matters more than anything else about
+ * this driver: a machine with it installed and failing must behave exactly as
+ * it does without it. So:
+ *
+ *   1. hw_get_module("gralloc") must return the default module, not ours.
+ *   2. hw_get_module_by_class("gralloc", "sis330") must return ours.
+ *   3. Through ours: open gpu0, allocate, lock, unlock, free - with no SiS card
+ *      in the emulator that exercises the system-memory fallback, which is the
+ *      path a real machine takes if anything about the card is wrong.
+ *
+ * libhardware is dlopen'd rather than linked, so this builds with nothing but
+ * the NDK and runs against whatever the image has.
+ */
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "include/hal_abi.h"
+
+typedef int (*get_module_fn)(const char* id, const struct hw_module_t** module);
+typedef int (*get_module_by_class_fn)(const char* class_id, const char* name,
+                                      const struct hw_module_t** module);
+
+static int failures;
+
+static void check(int cond, const char* what)
+{
+    printf("%s %s\n", cond ? "PASS" : "FAIL", what);
+    if (!cond) failures++;
+}
+
+int main(void)
+{
+    void* lib;
+    get_module_fn get_module;
+    get_module_by_class_fn get_by_class;
+    const hw_module_t* m = NULL;
+    int rc;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("=== sis330-hwtest\n");
+
+    lib = dlopen("libhardware.so", RTLD_NOW);
+    if (!lib) {
+        printf("FAIL cannot dlopen libhardware.so: %s\n", dlerror());
+        return 1;
+    }
+    get_module = (get_module_fn)dlsym(lib, "hw_get_module");
+    get_by_class = (get_module_by_class_fn)dlsym(lib, "hw_get_module_by_class");
+    if (!get_module || !get_by_class) {
+        printf("FAIL libhardware has no hw_get_module/hw_get_module_by_class\n");
+        return 1;
+    }
+
+    /* 1. the default must still be the default */
+    rc = get_module("gralloc", &m);
+    printf("hw_get_module(gralloc): rc=%d name=%s\n", rc, (rc == 0 && m) ? m->name : "-");
+    check(rc == 0 && m && strstr(m->name, "SiS 330") == NULL,
+          "hw_get_module(gralloc) returns a module that is not ours");
+
+    /* 2. ours must be reachable by name */
+    m = NULL;
+    rc = get_by_class("gralloc", "sis330", &m);
+    printf("hw_get_module_by_class(gralloc, sis330): rc=%d name=%s\n",
+           rc, (rc == 0 && m) ? m->name : "-");
+    check(rc == 0 && m && strstr(m->name, "SiS 330") != NULL,
+          "hw_get_module_by_class(gralloc, sis330) returns our module");
+
+    /* 3. and must work: open, allocate, lock, unlock, free */
+    if (rc == 0 && m) {
+        const gralloc_module_t* gm = (const gralloc_module_t*)m;
+        hw_device_t* dev = NULL;
+        if (gm->common.methods && gm->common.methods->open) {
+            rc = gm->common.methods->open(m, GRALLOC_HARDWARE_GPU0, &dev);
+            printf("open(gpu0): rc=%d\n", rc);
+            check(rc == 0 && dev != NULL, "open gpu0");
+            if (rc == 0 && dev) {
+                alloc_device_t* ad = (alloc_device_t*)dev;
+                buffer_handle_t h = NULL;
+                int stride = 0;
+                rc = ad->alloc(ad, 320, 240, HAL_PIXEL_FORMAT_RGB_565,
+                               GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_SW_WRITE_OFTEN,
+                               &h, &stride);
+                printf("alloc 320x240 RGB565: rc=%d stride=%d\n", rc, stride);
+                check(rc == 0 && h != NULL, "alloc");
+                if (rc == 0 && h) {
+                    void* v = NULL;
+                    rc = gm->lock(gm, h, GRALLOC_USAGE_SW_WRITE_OFTEN, 0, 0, 320, 240, &v);
+                    printf("lock: rc=%d vaddr=%p\n", rc, v);
+                    check(rc == 0 && v != NULL, "lock");
+                    if (rc == 0 && v) {
+                        memset(v, 0x5a, (size_t)stride * 240 * 2);
+                        check(1, "write into the locked buffer");
+                    }
+                    rc = gm->unlock(gm, h);
+                    check(rc == 0, "unlock");
+                    rc = ad->free(ad, h);
+                    check(rc == 0, "free");
+                }
+                dev->close(dev);
+            }
+        } else {
+            printf("FAIL our module has no open method\n");
+            failures++;
+        }
+    }
+
+    printf("=== %s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
+           failures, failures == 1 ? "" : "s");
+    return failures ? 1 : 0;
+}

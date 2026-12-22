@@ -38,8 +38,12 @@ if [ -n "$NDK" ] && [ -d "$NDK" ]; then
             --sysroot="$NDK/sysroot" \
             $CFLAGS -shared -o "$OUT/gralloc.sis330.so" $SRC -llog
     fi
-    echo "=== built $OUT/gralloc.sis330.so"
-    file "$OUT/gralloc.sis330.so" || true
+    # The test that runs in the guest: it dlopen()s libhardware, so it needs no
+    # link against it.
+    "$CC" --target=i686-linux-android27 $CFLAGS \
+        -o "$OUT/sis330-hwtest" "$HERE/test/hw_get_module_test.c" -ldl
+    echo "=== built $OUT/gralloc.sis330.so and $OUT/sis330-hwtest"
+    file "$OUT/gralloc.sis330.so" "$OUT/sis330-hwtest" || true
     sha256sum "$OUT/gralloc.sis330.so"
 else
     echo "=== no NDK: syntax check with the host compiler only"
