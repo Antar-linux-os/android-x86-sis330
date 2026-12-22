@@ -18,7 +18,9 @@
 
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "include/hal_abi.h"
 
@@ -27,10 +29,27 @@ typedef int (*get_module_by_class_fn)(const char* class_id, const char* name,
                                       const struct hw_module_t** module);
 
 static int failures;
+/* Console output can be lost between the guest and the harness, so everything
+ * also goes to a file that can be read afterwards. */
+static FILE* logf;
+
+static void out(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    if (logf) {
+        va_start(ap, fmt);
+        vfprintf(logf, fmt, ap);
+        va_end(ap);
+        fflush(logf);
+    }
+}
 
 static void check(int cond, const char* what)
 {
-    printf("%s %s\n", cond ? "PASS" : "FAIL", what);
+    out("%s %s\n", cond ? "PASS" : "FAIL", what);
     if (!cond) failures++;
 }
 
@@ -43,30 +62,31 @@ int main(void)
     int rc;
 
     setvbuf(stdout, NULL, _IONBF, 0);
-    printf("=== sis330-hwtest\n");
+    logf = fopen("/data/local/tmp/sis330-hwtest.log", "w");
+    out("=== sis330-hwtest (uid %d)\n", (int)getuid());
 
     lib = dlopen("libhardware.so", RTLD_NOW);
     if (!lib) {
-        printf("FAIL cannot dlopen libhardware.so: %s\n", dlerror());
+        out("FAIL cannot dlopen libhardware.so: %s\n", dlerror());
         return 1;
     }
     get_module = (get_module_fn)dlsym(lib, "hw_get_module");
     get_by_class = (get_module_by_class_fn)dlsym(lib, "hw_get_module_by_class");
     if (!get_module || !get_by_class) {
-        printf("FAIL libhardware has no hw_get_module/hw_get_module_by_class\n");
+        out("FAIL libhardware has no hw_get_module/hw_get_module_by_class\n");
         return 1;
     }
 
     /* 1. the default must still be the default */
     rc = get_module("gralloc", &m);
-    printf("hw_get_module(gralloc): rc=%d name=%s\n", rc, (rc == 0 && m) ? m->name : "-");
+    out("hw_get_module(gralloc): rc=%d name=%s\n", rc, (rc == 0 && m) ? m->name : "-");
     check(rc == 0 && m && strstr(m->name, "SiS 330") == NULL,
           "hw_get_module(gralloc) returns a module that is not ours");
 
     /* 2. ours must be reachable by name */
     m = NULL;
     rc = get_by_class("gralloc", "sis330", &m);
-    printf("hw_get_module_by_class(gralloc, sis330): rc=%d name=%s\n",
+    out("hw_get_module_by_class(gralloc, sis330): rc=%d name=%s\n",
            rc, (rc == 0 && m) ? m->name : "-");
     check(rc == 0 && m && strstr(m->name, "SiS 330") != NULL,
           "hw_get_module_by_class(gralloc, sis330) returns our module");
@@ -77,7 +97,7 @@ int main(void)
         hw_device_t* dev = NULL;
         if (gm->common.methods && gm->common.methods->open) {
             rc = gm->common.methods->open(m, GRALLOC_HARDWARE_GPU0, &dev);
-            printf("open(gpu0): rc=%d\n", rc);
+            out("open(gpu0): rc=%d\n", rc);
             check(rc == 0 && dev != NULL, "open gpu0");
             if (rc == 0 && dev) {
                 alloc_device_t* ad = (alloc_device_t*)dev;
@@ -86,12 +106,12 @@ int main(void)
                 rc = ad->alloc(ad, 320, 240, HAL_PIXEL_FORMAT_RGB_565,
                                GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_SW_WRITE_OFTEN,
                                &h, &stride);
-                printf("alloc 320x240 RGB565: rc=%d stride=%d\n", rc, stride);
+                out("alloc 320x240 RGB565: rc=%d stride=%d\n", rc, stride);
                 check(rc == 0 && h != NULL, "alloc");
                 if (rc == 0 && h) {
                     void* v = NULL;
                     rc = gm->lock(gm, h, GRALLOC_USAGE_SW_WRITE_OFTEN, 0, 0, 320, 240, &v);
-                    printf("lock: rc=%d vaddr=%p\n", rc, v);
+                    out("lock: rc=%d vaddr=%p\n", rc, v);
                     check(rc == 0 && v != NULL, "lock");
                     if (rc == 0 && v) {
                         memset(v, 0x5a, (size_t)stride * 240 * 2);
@@ -105,12 +125,12 @@ int main(void)
                 dev->close(dev);
             }
         } else {
-            printf("FAIL our module has no open method\n");
+            out("FAIL our module has no open method\n");
             failures++;
         }
     }
 
-    printf("=== %s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
+    out("=== %s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
            failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

@@ -14,6 +14,10 @@ on:
         description: 'NDK release to use'
         type: string
         default: 'r21e'
+      cmds:
+        description: 'guest commands to run over the serial console, semicolon separated'
+        type: string
+        default: '/bin/sis330-hwtest'
 
 permissions:
   contents: read
@@ -125,7 +129,7 @@ jobs:
           SAMPLES: '40'
           INTERVAL: '15'
           MEM: '1024'
-          EXTRA_CMDS: '/bin/sis330-hwtest'
+          EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
       - name: Print what the guest said
