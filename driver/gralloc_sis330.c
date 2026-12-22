@@ -566,10 +566,36 @@ static int fb_post(framebuffer_device_t* dev, buffer_handle_t buffer)
         int y;
         int src_stride = stride * bpp;
         int dst_stride = fb->pitch;
-        int line = w * bpp;
-        if (line > dst_stride) line = dst_stride;
-        for (y = 0; y < hgt && (size_t)(y * dst_stride + line) <= fb->map_len; y++)
-            memcpy(dst + y * dst_stride, src + y * src_stride, (size_t)line);
+
+        if (bpp == 4 && fb->bpp == 2) {
+            /* The framebuffer is 16 bpp and the buffer is RGBA_8888, which is
+             * the combination this image boots with: SurfaceFlinger only
+             * accepts an RGBA_8888 framebuffer, and QEMU's (and some real
+             * cards') fb stays at 16. Convert on the way out. This is the copy
+             * the engine would otherwise do; the engine cannot change depth in
+             * one operation, so on a 16 bpp fb it cannot help. */
+            for (y = 0; y < hgt && (size_t)((y + 1) * dst_stride) <= fb->map_len; y++) {
+                const uint32_t* s32 = (const uint32_t*)(src + y * src_stride);
+                uint16_t* d16 = (uint16_t*)(dst + y * dst_stride);
+                int x, n = w;
+                if ((size_t)(n * 2) > (size_t)dst_stride) n = dst_stride / 2;
+                for (x = 0; x < n; x++) {
+                    uint32_t p = s32[x];
+                    uint16_t r5 = (uint16_t)((p & 0xFF) >> 3);
+                    uint16_t g6 = (uint16_t)(((p >> 8) & 0xFF) >> 2);
+                    uint16_t b5 = (uint16_t)(((p >> 16) & 0xFF) >> 3);
+                    d16[x] = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+                }
+            }
+            return 0;
+        }
+
+        {
+            int line = w * bpp;
+            if (line > dst_stride) line = dst_stride;
+            for (y = 0; y < hgt && (size_t)(y * dst_stride + line) <= fb->map_len; y++)
+                memcpy(dst + y * dst_stride, src + y * src_stride, (size_t)line);
+        }
     }
     return 0;
 }
@@ -716,11 +742,14 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
         }
     }
 
+    /* Whatever depth the framebuffer really is, the device advertises
+     * RGBA_8888. That is what this image's SurfaceFlinger can present to:
+     * with anything else it aborts in RenderEngine::chooseEglConfig, and the
+     * stock module does the same thing here. When the real depth is 16, post()
+     * converts on the way out - see fb_post(). */
     if (var.bits_per_pixel != 32) {
-        ALOGW("%s: only %u bpp available; SurfaceFlinger needs 32, handing FB0 over",
+        ALOGW("%s: %u bpp framebuffer; advertising RGBA_8888 and converting in post()",
               fb_path, var.bits_per_pixel);
-        close(fd);
-        return delegate_fb(device);
     }
 
     fb = (sis_fb_device_t*)calloc(1, sizeof(*fb));
@@ -749,8 +778,7 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     *(uint32_t*)&fb->device.width = var.xres;
     *(uint32_t*)&fb->device.height = var.yres;
     *(int*)&fb->device.stride = (int)(fix.line_length / (var.bits_per_pixel / 8));
-    *(int*)&fb->device.format = (fb->bpp == 4) ? HAL_PIXEL_FORMAT_RGBA_8888
-                                               : HAL_PIXEL_FORMAT_RGB_565;
+    *(int*)&fb->device.format = HAL_PIXEL_FORMAT_RGBA_8888;
     *(float*)&fb->device.xdpi = 160.0f;
     *(float*)&fb->device.ydpi = 160.0f;
     *(float*)&fb->device.fps = 60.0f;
