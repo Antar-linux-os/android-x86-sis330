@@ -50,6 +50,17 @@
 #define SIS_NO_VRAM      0xFFFFFFFFu
 
 #define SIS330_DEV        "/dev/sis330"
+
+/* android-x86's private perform() operations (their gralloc.h adds these).
+ * Mesa's EGL in this image asks for the DRM fd through perform(); if the
+ * gralloc module says no, eglInitialize fails with EGL_NOT_INITIALIZED, and
+ * SurfaceFlinger then aborts with "no suitable EGLConfig found, giving up"
+ * before it ever draws a frame. That is why they are answered here. */
+#define SIS_PERFORM_GET_DRM_FD   0x80000002
+#define SIS_PERFORM_GET_DRM_MAGIC 0x80000003
+#define SIS_PERFORM_AUTH_DRM_MAGIC 0x80000004
+#define SIS_PERFORM_ENTER_VT     0x80000005
+#define SIS_PERFORM_LEAVE_VT     0x80000006
 #define SIS330_MMAP_MMIO  0
 #define SIS330_MMAP_VRAM  0x10000000
 
@@ -467,7 +478,31 @@ static int sis_perform(gralloc_module_t const* module, int operation, ...)
         }
         break;
     }
+    case SIS_PERFORM_GET_DRM_FD: {
+        /* perform(mod, op, int* fd); the caller owns and closes the fd. */
+        int* out = va_arg(ap, int*);
+        int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+        if (fd < 0) fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+        if (!out) {
+            if (fd >= 0) close(fd);
+            break;
+        }
+        *out = fd;   /* -1 when there is no DRM device, which is what a module
+                      * with no DRM backend answers too */
+        rc = 0;
+        break;
+    }
     default:
+        /* Say which operation was asked for and not answered: an unknown one
+         * is how the compositor loses its EGL display, and the number names
+         * it in the log. */
+        {
+            static int logged;
+            if (logged < 8) {
+                ALOGW("perform(0x%08x) not implemented", operation);
+                logged++;
+            }
+        }
         break;
     }
     va_end(ap);
