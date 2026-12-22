@@ -34,6 +34,10 @@ on:
         description: 'seconds between screenshots'
         type: string
         default: '15'
+      fb_mode:
+        description: 'framebuffer override for this boot, e.g. vga=792 (empty keeps the menu default)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -145,6 +149,7 @@ jobs:
           SAMPLES: ${{ inputs.samples }}
           INTERVAL: ${{ inputs.interval }}
           MEM: ${{ inputs.mem }}
+          FB_MODE: ${{ inputs.fb_mode }}
           EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
