@@ -590,6 +590,19 @@ static int fb_post(framebuffer_device_t* dev, buffer_handle_t buffer)
             return 0;
         }
 
+        if (bpp != fb->bpp) {
+            /* 32-bit pixels into 24-bit rows would start every row in the wrong
+             * place; the image already documents what a 24 bpp framebuffer does
+             * to a 32-bit writer. Refuse rather than paint garbage, and say so
+             * once: this is the only combination that reaches here. */
+            static int warned;
+            if (!warned) {
+                ALOGE("post: %d bpp buffer into a %d bpp framebuffer is not supported",
+                      bpp * 8, fb->bpp * 8);
+                warned = 1;
+            }
+            return -EINVAL;
+        }
         {
             int line = w * bpp;
             if (line > dst_stride) line = dst_stride;
