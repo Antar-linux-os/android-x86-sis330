@@ -17,7 +17,7 @@ on:
       cmds:
         description: 'guest commands to run over the serial console, semicolon separated'
         type: string
-        default: '/bin/sis330-hwtest'
+        default: '/system/etc/sis330-hwtest'
 
 permissions:
   contents: read

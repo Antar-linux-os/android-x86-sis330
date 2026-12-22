@@ -466,10 +466,14 @@ done
     echo 'sif /lib/hw/gralloc.sis330.so gid 0'
   fi
   if [ "${WITH_DRIVER:-0}" = "1" ] && [ -f "${DRIVER_OUT:-driver/out}/sis330-hwtest" ]; then
-    echo "write $PWD/${DRIVER_OUT:-driver/out}/sis330-hwtest /bin/sis330-hwtest"
-    echo 'sif /bin/sis330-hwtest mode 0100755'
-    echo 'sif /bin/sis330-hwtest uid 0'
-    echo 'sif /bin/sis330-hwtest gid 0'
+    # /etc, not /bin: measured, a debugfs write to /bin/... lands nowhere in
+    # this image (the guest says "No such file or directory" while /lib/hw
+    # works), and debugfs does not call that an error, so the build cannot see
+    # it. /etc is a directory this script already writes to.
+    echo "write $PWD/${DRIVER_OUT:-driver/out}/sis330-hwtest /etc/sis330-hwtest"
+    echo 'sif /etc/sis330-hwtest mode 0100755'
+    echo 'sif /etc/sis330-hwtest uid 0'
+    echo 'sif /etc/sis330-hwtest gid 0'
   fi
   if [ "${WITH_TEST_MODULE:-0}" = "1" ] && [ -f files/test/sis2d-probe ]; then
     echo "write $PWD/files/test/sis2d-probe /etc/sis2d-probe"
@@ -506,6 +510,14 @@ debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.product.locale=ar
   || die "build.prop edit did not land"
 debugfs -R "cat /etc/sis330-build-info.txt" "$IMG" 2>/dev/null | grep -q 'SiS 330' \
   || die "build-info file did not land"
+# A file that a debugfs write failed on is invisible to the checks above, so the
+# driver test image checks its own files by inode.
+if [ "${WITH_DRIVER:-0}" = "1" ]; then
+  debugfs -R "stat /lib/hw/gralloc.sis330.so" "$IMG" 2>/dev/null | grep -q 'Inode:' \
+    || die "gralloc.sis330.so did not land in /lib/hw"
+  debugfs -R "stat /etc/sis330-hwtest" "$IMG" 2>/dev/null | grep -q 'Inode:' \
+    || die "sis330-hwtest did not land in /etc"
+fi
 debugfs -R "cat /etc/init.sh" "$IMG" 2>/dev/null | grep -q 'sis330_boot_complete' \
   || die "the init.sh hook did not land in the image"
 debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.config.low_ram=true$' \
