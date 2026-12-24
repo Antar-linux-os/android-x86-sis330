@@ -34,6 +34,10 @@ on:
         description: 'seconds between screenshots'
         type: string
         default: '15'
+      select_module:
+        description: '1 sets ro.hardware.gralloc=sis330 so SurfaceFlinger loads the module (boot is not safe in that state)'
+        type: string
+        default: '0'
       fb_mode:
         description: 'framebuffer override for this boot, e.g. vga=792 (empty keeps the menu default)'
         type: string
@@ -150,6 +154,7 @@ jobs:
           INTERVAL: ${{ inputs.interval }}
           MEM: ${{ inputs.mem }}
           FB_MODE: ${{ inputs.fb_mode }}
+          SIS330_SELECT: ${{ inputs.select_module }}
           EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
