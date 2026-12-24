@@ -154,7 +154,9 @@ jobs:
       - name: Check the image carries them
         run: |
           set -euo pipefail
-          7z x -y -oiso-check out/android-x86-8.1-r6-sis330.iso >/dev/null
+          name="android-x86-${{ inputs.android_version == '9.0' && '9.0-r2' || '8.1-r6' }}-sis330"
+          if [ "${{ inputs.no_mesa }}" = "1" ]; then name="$name-swgl"; fi
+          7z x -y -oiso-check "out/$name.iso" >/dev/null
           rm -rf 'iso-check/[BOOT]'
           7z x -y -oiso-check-sfs iso-check/system.sfs >/dev/null
           unsquashfs -l iso-check-sfs/system.img 2>/dev/null | head -5 || true
