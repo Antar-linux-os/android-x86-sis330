@@ -134,6 +134,7 @@ jobs:
       - name: Build a test image carrying them
         env:
           WITH_DRIVER: ${{ inputs.with_driver }}
+          SIS330_SELECT: ${{ inputs.select_module }}
         run: |
           ls -l driver/out
           ./build.sh
@@ -154,7 +155,6 @@ jobs:
           INTERVAL: ${{ inputs.interval }}
           MEM: ${{ inputs.mem }}
           FB_MODE: ${{ inputs.fb_mode }}
-          SIS330_SELECT: ${{ inputs.select_module }}
           EXTRA_CMDS: ${{ inputs.cmds }}
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
