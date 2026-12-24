@@ -132,6 +132,27 @@ IMG="$WORK/sfs/system.img"
 
 # ---------------------------------------------------------------- grow image
 log "growing system.img by ${GROW_MB} MB"
+# Diagnostic only: remove mesa's GLES driver so SwiftShader is the only EGL
+# driver in the image. With mesa present, libEGL loads it, mesa asks gralloc for
+# a DRM fd this machine cannot have, eglInitialize fails and SurfaceFlinger
+# aborts - which tells us nothing about whether the module itself is sound.
+# Removing mesa answers exactly that question and nothing else, and this option
+# is not for anything that ships.
+if [ "${SIS330_NO_MESA:-0}" = "1" ]; then
+  removed=0
+  for p in /system/vendor/lib/egl/libGLES_mesa.so /vendor/lib/egl/libGLES_mesa.so; do
+    if debugfs -R "stat $p" "$IMG" 2>/dev/null | grep -q 'Inode:'; then
+      debugfs -w -R "rm $p" "$IMG" >/dev/null 2>&1 || true
+      if debugfs -R "stat $p" "$IMG" 2>/dev/null | grep -q 'Inode:'; then
+        die "SIS330_NO_MESA: could not remove $p"
+      fi
+      log "removed $p (SwiftShader is now the only EGL driver)"
+      removed=1
+    fi
+  done
+  [ "$removed" = "1" ] || die "SIS330_NO_MESA=1 but no libGLES_mesa.so was found in the image"
+fi
+
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true
 resize2fs "$IMG" "$(($(stat -c %s "$IMG") / 1048576 + GROW_MB))M" >/dev/null
 e2fsck -f -y "$IMG" >/dev/null 2>&1 || true

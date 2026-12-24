@@ -34,6 +34,14 @@ on:
         description: 'seconds between screenshots'
         type: string
         default: '15'
+      android_version:
+        description: 'base image: 8.1 or 9.0'
+        type: string
+        default: '8.1'
+      no_mesa:
+        description: '1 removes libGLES_mesa.so from the image, leaving SwiftShader as the only EGL driver'
+        type: string
+        default: '0'
       select_module:
         description: '1 sets ro.hardware.gralloc=sis330 so SurfaceFlinger loads the module (boot is not safe in that state)'
         type: string
@@ -122,8 +130,10 @@ jobs:
       - name: Cache the official base ISO
         uses: actions/cache@v4
         with:
-          path: android-x86-8.1-r6.iso
-          key: android-x86-8.1-r6-iso
+          path: |
+            android-x86-8.1-r6.iso
+            android-x86-9.0-r2.iso
+          key: android-x86-base-isos-${{ inputs.android_version }}
 
       - name: Fetch the module and the test
         uses: actions/download-artifact@v4
@@ -135,6 +145,8 @@ jobs:
         env:
           WITH_DRIVER: ${{ inputs.with_driver }}
           SIS330_SELECT: ${{ inputs.select_module }}
+          SIS330_NO_MESA: ${{ inputs.no_mesa }}
+          ANDROID_VERSION: ${{ inputs.android_version }}
         run: |
           ls -l driver/out
           ./build.sh
@@ -156,7 +168,7 @@ jobs:
           MEM: ${{ inputs.mem }}
           FB_MODE: ${{ inputs.fb_mode }}
           EXTRA_CMDS: ${{ inputs.cmds }}
-        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
+        run: ./scripts/test-vm.sh "out/android-x86-${{ inputs.android_version == '9.0' && '9.0-r2' || '8.1-r6' }}-sis330.iso" vm
 
       - name: Print what the guest said
         if: always()
