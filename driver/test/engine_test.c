@@ -21,6 +21,7 @@
 
 static unsigned char mmio[MMIO_SIZE];
 static int failures;
+static sis330_engine_t e_g;   /* used by the pixel section */
 
 static unsigned rd32(unsigned off) { unsigned v; memcpy(&v, mmio + off, 4); return v; }
 static unsigned rd16(unsigned off) { unsigned short v; memcpy(&v, mmio + off, 2); return v; }
@@ -52,6 +53,136 @@ static void mark_idle(void)
     /* Q_STATUS+2 bit 15 set is what SiSIdle waits for. */
     unsigned short v = 0x8000;
     memcpy(mmio + SIS_Q_STATUS + 2, &v, 2);
+}
+
+static int pixels(void);
+
+/* ---------------------------------------------------------------- pixels
+ *
+ * The registers are only half of correctness. The other half is whether the
+ * numbers in them describe the rectangle we meant: the right bytes per pixel,
+ * the right row length, the right offset into VRAM, and the right corner. A
+ * real chip cannot answer that here - QEMU has no SiS - so this section reads
+ * the registers back and applies the operation they describe to a plain
+ * buffer, then checks the pixels. It proves the arithmetic, not the silicon.
+ */
+
+static unsigned char vram[8u << 20];
+
+static int reg_depth_bits(void)
+{
+    unsigned d = rd16(SIS_AGP_BASE);
+    if (d == 0x8000) return 16;
+    if (d == 0xC000) return 32;
+    return 8;
+}
+
+static void apply_fill(void)
+{
+    uint32_t dst = rd32(SIS_DST_ADDR);
+    int pitch = (int)rd16(SIS_DST_PITCH);
+    int bits = reg_depth_bits();
+    int bpp = bits / 8;
+    uint32_t xy = rd32(SIS_DST_Y);
+    int x = (int)(xy >> 16), y = (int)(xy & 0xFFFF);
+    uint32_t rect = rd32(SIS_RECT_WIDTH);
+    int w = (int)(rect >> 16), h = (int)(rect & 0xFFFF);
+    uint32_t colour = rd32(SIS_PAT_FGCOLOR);
+    int r, c;
+
+    for (r = 0; r < h; r++) {
+        unsigned char* row = vram + dst + (size_t)(y + r) * pitch;
+        for (c = 0; c < w; c++) {
+            unsigned char* px = row + (size_t)(x + c) * bpp;
+            if (bpp == 2) { unsigned short v = (unsigned short)colour; memcpy(px, &v, 2); }
+            else if (bpp == 4) { memcpy(px, &colour, 4); }
+            else *px = (unsigned char)colour;
+        }
+    }
+}
+
+static void apply_copy(void)
+{
+    uint32_t src = rd32(SIS_SRC_ADDR);
+    uint32_t dst = rd32(SIS_DST_ADDR);
+    int pitch = (int)rd16(SIS_DST_PITCH);
+    int bpp = reg_depth_bits() / 8;
+    uint32_t sxy = rd32(SIS_SRC_Y), dxy = rd32(SIS_DST_Y);
+    int sx = (int)(sxy >> 16), sy = (int)(sxy & 0xFFFF);
+    int dx = (int)(dxy >> 16), dy = (int)(dxy & 0xFFFF);
+    uint32_t rect = rd32(SIS_RECT_WIDTH);
+    int w = (int)(rect >> 16), h = (int)(rect & 0xFFFF);
+    int r;
+
+    for (r = 0; r < h; r++) {
+        const unsigned char* srow = vram + src + (size_t)(sy + r) * pitch;
+        unsigned char* drow = vram + dst + (size_t)(dy + r) * pitch;
+        memmove(drow + (size_t)dx * bpp, srow + (size_t)sx * bpp, (size_t)w * bpp);
+    }
+}
+
+static void expect_px(const char* what, uint32_t off, int pitch, int bpp,
+                      int x, int y, uint32_t want)
+{
+    const unsigned char* p = vram + off + (size_t)y * pitch + (size_t)x * bpp;
+    uint32_t got = 0;
+    if (bpp == 2) { unsigned short v; memcpy(&v, p, 2); got = v; }
+    else if (bpp == 4) { memcpy(&got, p, 4); }
+    else got = *p;
+    if (got != want) {
+        printf("FAIL %s: pixel (%d,%d) = 0x%x, expected 0x%x\n", what, x, y, got, want);
+        failures++;
+    } else {
+        printf("PASS %s: pixel (%d,%d) = 0x%x\n", what, x, y, got);
+    }
+}
+
+static int pixels(void)
+{
+    const int pitch = 2048;
+    const uint32_t base = 0x00100000;
+    int i;
+
+    printf("=== pixels: 16 bpp fill at offset (2,3), 4x5, colour 0xF800\n");
+    memset(mmio, 0, sizeof(mmio));
+    memset(vram, 0, sizeof(vram));
+    mark_idle();
+    if (sis330_fill(&e_g, base, pitch, 16, 2, 3, 4, 5, 0xF800) != 0) { failures++; }
+    apply_fill();
+    expect_px("fill inside", base, pitch, 2, 2, 3, 0xF800);
+    expect_px("fill inside", base, pitch, 2, 5, 7, 0xF800);
+    expect_px("fill left edge", base, pitch, 2, 1, 3, 0);
+    expect_px("fill right edge", base, pitch, 2, 6, 3, 0);
+    expect_px("fill above", base, pitch, 2, 2, 2, 0);
+    expect_px("fill below", base, pitch, 2, 2, 8, 0);
+
+    printf("=== pixels: 16 bpp copy 4x5 from (0,0)@0x200000 to (1,2)@0x100000\n");
+    memset(mmio, 0, sizeof(mmio));
+    memset(vram, 0, sizeof(vram));
+    for (i = 0; i < 4 * 5; i++) {
+        uint32_t off = 0x00200000 + (size_t)(i / 4) * pitch + (size_t)(i % 4) * 2;
+        unsigned short v = (unsigned short)(0x1000 + i);
+        memcpy(vram + off, &v, 2);
+    }
+    mark_idle();
+    if (sis330_copy(&e_g, 0x00200000, base, pitch, 16, 0, 0, 1, 2, 4, 5) != 0) { failures++; }
+    apply_copy();
+    expect_px("copy first", base, pitch, 2, 1, 2, 0x1000);
+    expect_px("copy last", base, pitch, 2, 4, 6, 0x1013);
+    expect_px("copy left of dst", base, pitch, 2, 0, 2, 0);
+    expect_px("copy above dst", base, pitch, 2, 1, 1, 0);
+
+    printf("=== pixels: 32 bpp fill 3x2 at (0,0)\n");
+    memset(mmio, 0, sizeof(mmio));
+    memset(vram, 0, sizeof(vram));
+    mark_idle();
+    if (sis330_fill(&e_g, base, 5120, 32, 0, 0, 3, 2, 0x00FF00FF) != 0) { failures++; }
+    apply_fill();
+    expect_px("32bpp fill", base, 5120, 4, 0, 0, 0x00FF00FF);
+    expect_px("32bpp fill", base, 5120, 4, 2, 1, 0x00FF00FF);
+    expect_px("32bpp outside", base, 5120, 4, 3, 0, 0);
+
+    return failures;
 }
 
 int main(void)
@@ -105,6 +236,11 @@ int main(void)
     sis330_fill(&e, 0, 5120, 32, 0, 0, 1280, 800, 0x00FF00FF);
     expect16("depth code", SIS_AGP_BASE, 0xC000);
     expect32("command", SIS_COMMAND_READY, (0xF0u << 8) | 0x00020000u);
+
+    printf("=== engine pixels (registers applied to a plain buffer)\n");
+    e_g.mmio = (volatile uint8_t*)mmio;
+    e_g.vram_len = sizeof(vram);
+    pixels();
 
     printf("=== %s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
            failures, failures == 1 ? "" : "s");

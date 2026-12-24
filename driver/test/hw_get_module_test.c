@@ -17,7 +17,10 @@
  */
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
 #include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
@@ -162,6 +165,96 @@ int main(void)
         } else {
             out("FAIL our module has no open method\n");
             failures++;
+        }
+    }
+
+
+    /* 4. presentation. Everything above proves the module loads and allocates;
+     * this proves the one part of the driver whose result can be judged without
+     * a SiS chip, because it is our own conversion and not the engine's work:
+     * a known RGBA_8888 pixel posted through our fb device must appear in the
+     * real framebuffer as the right RGB565 value. The bytes it overwrites are
+     * saved and put back, so the screen is only wrong for the instant between.
+     */
+    if (m) {
+        const gralloc_module_t* gm = (const gralloc_module_t*)m;
+        hw_device_t* fbdev = NULL;
+        int rc2 = gm->common.methods->open(m, GRALLOC_HARDWARE_FB0, &fbdev);
+        out("open(fb0): rc=%d\n", rc2);
+        check(rc2 == 0 && fbdev != NULL, "open fb0");
+        if (rc2 == 0 && fbdev) {
+            framebuffer_device_t* fb = (framebuffer_device_t*)fbdev;
+            int px = 0, fd = -1, stride_bytes = 0;
+            FILE* f = fopen("/sys/class/graphics/fb0/bits_per_pixel", "r");
+            if (f) { if (fscanf(f, "%d", &px) != 1) px = 0; fclose(f); }
+            out("framebuffer: %ux%u stride %d format %d, node says %d bpp\n",
+                fb->width, fb->height, fb->stride, fb->format, px);
+            check(fb->format == HAL_PIXEL_FORMAT_RGBA_8888,
+                  "fb device advertises RGBA_8888 (what SurfaceFlinger needs)");
+
+            if (px != 16) {
+                out("SKIP pixel check: the framebuffer is %d bpp, not 16\n", px);
+            } else if ((fd = open("/dev/graphics/fb0", O_RDWR)) < 0) {
+                out("FAIL cannot open /dev/graphics/fb0\n");
+                failures++;
+            } else {
+                stride_bytes = (int)fb->stride * 2;
+                size_t maplen = (size_t)stride_bytes * 8;
+                unsigned char* map = mmap(NULL, maplen, PROT_READ | PROT_WRITE,
+                                          MAP_SHARED, fd, 0);
+                if (map == MAP_FAILED) {
+                    out("FAIL mmap framebuffer\n");
+                    failures++;
+                } else {
+                    unsigned char saved[2048 * 8];
+                    hw_device_t* g = NULL;
+                    buffer_handle_t h = NULL;
+                    int st = 0;
+                    int i;
+                    if (maplen > sizeof(saved)) maplen = sizeof(saved);
+                    memcpy(saved, map, maplen);
+
+                    rc2 = gm->common.methods->open(m, GRALLOC_HARDWARE_GPU0, &g);
+                    if (rc2 == 0 && g) {
+                        alloc_device_t* ad = (alloc_device_t*)g;
+                        rc2 = ad->alloc(ad, 8, 8, HAL_PIXEL_FORMAT_RGBA_8888,
+                                        GRALLOC_USAGE_HW_FB | GRALLOC_USAGE_SW_WRITE_OFTEN,
+                                        &h, &st);
+                        out("alloc 8x8 RGBA8888 HW_FB: rc=%d stride=%d\n", rc2, st);
+                        check(rc2 == 0 && h != NULL, "alloc a framebuffer-sized buffer");
+                        if (rc2 == 0 && h) {
+                            void* v = NULL;
+                            rc2 = gm->lock(gm, h, GRALLOC_USAGE_SW_WRITE_OFTEN, 0, 0, 8, 8, &v);
+                            if (rc2 == 0 && v) {
+                                unsigned char* p = (unsigned char*)v;
+                                for (i = 0; i < 8 * 8; i++) {
+                                    p[i * 4 + 0] = 0xFF;   /* R */
+                                    p[i * 4 + 1] = 0x00;   /* G */
+                                    p[i * 4 + 2] = 0x00;   /* B */
+                                    p[i * 4 + 3] = 0xFF;   /* A */
+                                }
+                            }
+                            gm->unlock(gm, h);
+                            out("post(): rc=%d\n", fb->post(fb, h));
+                            {
+                                unsigned short p00 = 0, p77 = 0;
+                                memcpy(&p00, map, 2);
+                                memcpy(&p77, map + 7 * stride_bytes + 7 * 2, 2);
+                                out("framebuffer after post: (0,0)=0x%04x (7,7)=0x%04x\n",
+                                    p00, p77);
+                                check(p00 == 0xF800 && p77 == 0xF800,
+                                      "RGBA red posts as RGB565 0xF800");
+                            }
+                            ad->free(ad, h);
+                        }
+                        g->close(g);
+                    }
+                    memcpy(map, saved, maplen);   /* put the screen back */
+                    munmap(map, maplen);
+                }
+                close(fd);
+            }
+            fbdev->close(fbdev);
         }
     }
 
