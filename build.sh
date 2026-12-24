@@ -551,7 +551,7 @@ if [ "${WITH_DRIVER:-0}" = "1" ] && [ "${SIS330_SELECT:-0}" = "1" ]; then
   debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.hardware.gralloc=sis330$' \
     || die "ro.hardware.gralloc did not land in build.prop"
 fi
-if [ "${WITH_DRIVER:-0}" = "1" ]; then
+if [ "${WITH_DRIVER:-0}" = "1" ] && [ "${SIS330_SELECT:-0}" != "1" ]; then
   debugfs -R "cat /build.prop" "$IMG" 2>/dev/null | grep -q '^ro.hardware.gralloc=' \
     && die "the driver image must not select the module while the EGL question is open"
 fi
