@@ -35,6 +35,33 @@ this module selected, nothing here can be measured, and the module stays
 unselected on purpose. The 16 bpp framebuffer also means the engine cannot do the
 per-frame copy even once the boot is fixed - see "What this is and is not".
 
+**Measured comparison, 2026-12-24 (both images, same harness, same boot):**
+
+| | stock image | this module selected |
+|---|---|---|
+| `sys.boot_completed` | 1 | never |
+| `"no suitable EGLConfig"` in logcat | 0 | 34 |
+| screenshots | 38 KB (real desktop) | 366-492 bytes (black) |
+| `/dev/dri` | absent | absent |
+| `dmesg \| grep -c drm` | 0 | 0 |
+
+Two more facts from that run: `ro.hardware.egl=swiftshader` changes nothing,
+because this image's libEGL ignores it and loads
+`/vendor/lib/egl/libGLES_mesa.so` regardless; and this module's own answer to
+`perform(0x40000002)` came back as `drm fd -1 (no stock module to ask)` - the
+stock module at `/vendor/lib/hw/gralloc.default.so` is not reachable by `dlopen`
+from a HAL in the default linker namespace, so the delegation written for it
+never actually ran. That is a real defect and it is not the reason the boot
+fails: there is no `/dev/dri` on this machine at all, so the only fd any module
+could hand over is -1.
+
+**Conclusion:** on an image whose EGL is mesa and whose machine has no DRM node,
+a gralloc that is not the stock one cannot carry the compositor. This is not
+something the module can fix from the inside; it needs either a real DRM node or
+an EGL stack that does not go through mesa. The module therefore ships present
+but not selected, and the engine work waits for a machine where EGL can
+initialize - which is the same machine the probe photo is meant to identify.
+
 ## What this is and is not
 
 Is: a gralloc0 module that allocates Android graphics buffers in the card's VRAM
