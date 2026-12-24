@@ -51,6 +51,15 @@ case "$ANDROID_VERSION" in
     ;;
 esac
 
+# The SiS variant with SwiftShader as its only EGL driver is a separate image,
+# never a change to the normal one. Mesa is what gives Radeon and Intel machines
+# their GL, and removing it from a shipping image to suit one card would break
+# exactly the entry that exists for those cards. This variant is only ever built
+# on purpose, and its name says which it is.
+if [ "${SIS330_NO_MESA:-0}" = "1" ]; then
+  ISO_NAME="${ISO_NAME%.iso}-swgl.iso"
+fi
+
 OUT_DIR="${OUT_DIR:-out}"
 WORK="${WORK:-work}"
 VOLID="ANDROIDX86_SIS330"

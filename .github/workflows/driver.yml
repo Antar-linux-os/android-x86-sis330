@@ -168,7 +168,10 @@ jobs:
           MEM: ${{ inputs.mem }}
           FB_MODE: ${{ inputs.fb_mode }}
           EXTRA_CMDS: ${{ inputs.cmds }}
-        run: ./scripts/test-vm.sh "out/android-x86-${{ inputs.android_version == '9.0' && '9.0-r2' || '8.1-r6' }}-sis330.iso" vm
+        run: |
+          name="android-x86-${{ inputs.android_version == '9.0' && '9.0-r2' || '8.1-r6' }}-sis330"
+          if [ "${{ inputs.no_mesa }}" = "1" ]; then name="$name-swgl"; fi
+          ./scripts/test-vm.sh "out/$name.iso" vm
 
       - name: Print what the guest said
         if: always()
