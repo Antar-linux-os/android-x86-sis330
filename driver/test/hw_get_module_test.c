@@ -235,7 +235,15 @@ int main(void)
                                 }
                             }
                             gm->unlock(gm, h);
-                            out("post(): rc=%d\n", fb->post(fb, h));
+                            {
+                                unsigned long long before = 0, after = 0;
+                                size_t k;
+                                for (k = 0; k < maplen; k++) before += map[k];
+                                out("post(): rc=%d\n", fb->post(fb, h));
+                                for (k = 0; k < maplen; k++) after += map[k];
+                                out("framebuffer checksum before=%llu after=%llu\n",
+                                    before, after);
+                            }
                             {
                                 unsigned short p00 = 0, p77 = 0;
                                 memcpy(&p00, map, 2);
