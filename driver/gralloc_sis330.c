@@ -40,6 +40,7 @@
 
 #include "include/hal_abi.h"
 #include "sis330_engine.h"
+#include "sis_pixel.h"
 
 #define LOG_TAG "gralloc.sis330"
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -663,13 +664,7 @@ static int fb_post(framebuffer_device_t* dev, buffer_handle_t buffer)
                 uint16_t* d16 = (uint16_t*)(dst + y * dst_stride);
                 int x, n = w;
                 if ((size_t)(n * 2) > (size_t)dst_stride) n = dst_stride / 2;
-                for (x = 0; x < n; x++) {
-                    uint32_t p = s32[x];
-                    uint16_t r5 = (uint16_t)((p & 0xFF) >> 3);
-                    uint16_t g6 = (uint16_t)(((p >> 8) & 0xFF) >> 2);
-                    uint16_t b5 = (uint16_t)(((p >> 16) & 0xFF) >> 3);
-                    d16[x] = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
-                }
+                for (x = 0; x < n; x++) d16[x] = sis_rgba8888_to_rgb565(s32[x]);
             }
             return 0;
         }

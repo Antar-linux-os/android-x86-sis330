@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "sis330_engine.h"
+#include "sis_pixel.h"
 
 #define MMIO_SIZE 65536
 
@@ -185,6 +186,35 @@ static int pixels(void)
     return failures;
 }
 
+/* ------------------------------------------------------- pixel conversion
+ *
+ * The presentation path converts RGBA_8888 to RGB565 whenever the framebuffer
+ * is 16 bpp, which is every boot of this image. It calls the same function
+ * these lines call, so a mistake there fails here rather than on the machine.
+ */
+static void expect565(const char* what, uint32_t rgba, uint16_t want)
+{
+    uint16_t got = sis_rgba8888_to_rgb565(rgba);
+    if (got != want) {
+        printf("FAIL %s: 0x%08x -> 0x%04x, expected 0x%04x\n", what, rgba, got, want);
+        failures++;
+    } else {
+        printf("PASS %s: 0x%08x -> 0x%04x\n", what, rgba, got);
+    }
+}
+
+static int conversion(void)
+{
+    /* In memory the bytes are R,G,B,A, so a little-endian uint32 is 0xAABBGGRR. */
+    expect565("red",   0xFF0000FFu, 0xF800);
+    expect565("green", 0xFF00FF00u, 0x07E0);
+    expect565("blue",  0xFFFF0000u, 0x001F);
+    expect565("white", 0xFFFFFFFFu, 0xFFFF);
+    expect565("black", 0xFF000000u, 0x0000);
+    expect565("grey",  0xFF808080u, 0x8410);
+    return failures;
+}
+
 int main(void)
 {
     sis330_engine_t e;
@@ -241,6 +271,9 @@ int main(void)
     e_g.mmio = (volatile uint8_t*)mmio;
     e_g.vram_len = sizeof(vram);
     pixels();
+
+    printf("=== pixel conversion (the function post() calls)\n");
+    conversion();
 
     printf("=== %s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
            failures, failures == 1 ? "" : "s");
