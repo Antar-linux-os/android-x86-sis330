@@ -784,6 +784,25 @@ static int delegate_fb(hw_device_t** device)
     return -ENODEV;
 }
 
+/* Who is opening us. Without this, "SurfaceFlinger loaded our module" is an
+ * inference from a property and from the absence of alternatives; with it, the
+ * log says which process did it, by name. Reading /proc/self/comm from the
+ * process itself is allowed even where /proc/<other>/maps is not. */
+static void log_caller(const char* what)
+{
+    char comm[64] = {0};
+    int fd = open("/proc/self/comm", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ssize_t n = read(fd, comm, sizeof(comm) - 1);
+        close(fd);
+        if (n > 0) {
+            char* nl = strchr(comm, '\n');
+            if (nl) *nl = 0;
+        }
+    }
+    ALOGI("%s opened by %s (pid %d)", what, comm[0] ? comm : "?", (int)getpid());
+}
+
 static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
 {
     sis_fb_device_t* fb;
@@ -792,6 +811,7 @@ static int sis_fb_open(const hw_module_t* module, hw_device_t** device)
     const char* fb_path = NULL;
     int fd;
 
+    log_caller("fb0");
     fd = open_fb(&fb_path);
     if (fd < 0) {
         ALOGE("no framebuffer: tried %s, %s, %s", kFbPaths[0], kFbPaths[1], kFbPaths[2]);
@@ -899,7 +919,10 @@ static int sis_alloc_close(hw_device_t* dev)
 
 static int sis_alloc_open(const hw_module_t* module, hw_device_t** device)
 {
-    alloc_device_t* dev = (alloc_device_t*)calloc(1, sizeof(*dev));
+    alloc_device_t* dev;
+
+    log_caller("gpu0");
+    dev = (alloc_device_t*)calloc(1, sizeof(*dev));
     if (!dev) return -ENOMEM;
     dev->common.tag = HARDWARE_DEVICE_TAG;
     dev->common.version = 0;
