@@ -178,6 +178,10 @@ if [ "${WITH_DRIVER:-0}" = "1" ]; then
   # SIS330_SELECT=1 once the EGL question is settled - and not before.
   if [ "${SIS330_SELECT:-0}" = "1" ]; then
     add_prop ro.hardware.gralloc sis330
+    # Named alongside it: libEGL otherwise picks mesa, whose EGL wants a DRM fd
+    # this machine does not have. Naming swiftshader did not on its own bring
+    # the boot back, so this is the state under diagnosis, not a fix.
+    add_prop ro.hardware.egl swiftshader
   fi
 fi
 
