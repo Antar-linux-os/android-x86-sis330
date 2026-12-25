@@ -1,0 +1,107 @@
+name: publish-probe2
+
+# Builds the two-question test image and publishes it as a pre-release:
+# the probe entry (default) so one photograph shows whether the card's 2D
+# engine can be driven, and the vga=ask entry so a second photograph shows
+# what display modes the card's own VBIOS offers.
+#
+# This workflow publishes, which is why it is manual only and why it checks the
+# boot menu out of the finished ISO before anything is uploaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'release tag'
+        type: string
+        default: 'v0.4.0-probe2'
+      boot_test:
+        description: 'boot the finished image and photograph the menu and the probe report'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full squashfs-tools xorriso e2fsprogs \
+            mtools isolinux syslinux-common syslinux-utils qemu-system-x86 socat \
+            imagemagick python3
+
+      - name: Build the image with the probe in it
+        env:
+          WITH_TEST_MODULE: '1'
+        run: ./build.sh
+
+      - name: Check the boot menu out of the finished ISO
+        run: |
+          set -euo pipefail
+          rm -rf iso-menu
+          7z x -y -oiso-menu out/android-x86-8.1-r6-sis330.iso isolinux/isolinux.cfg >/dev/null
+          cfg=iso-menu/isolinux/isolinux.cfg
+          test -f "$cfg"
+          echo "===== default entry"
+          grep -E '^default ' "$cfg"
+          grep -qx 'default probe' <(grep -E '^default ' "$cfg") \
+            || { echo "the default entry is not the probe"; exit 1; }
+          echo "===== entries and labels"
+          grep -E '^(label| menu label)' "$cfg"
+          echo "===== label lengths (a long label is cut off on a 640x480 menu)"
+          awk '/menu label/ { sub(/^ *menu label /, ""); printf "%3d  %s\n", length($0), $0 }' "$cfg"
+          if awk '/menu label/ { sub(/^ *menu label /, ""); if (length($0) > 46) bad=1 } END { exit !bad }' "$cfg"; then
+            echo "FAIL a menu label is longer than 46 characters"; exit 1
+          fi
+          grep -q '^label probe' "$cfg" || { echo "no probe entry"; exit 1; }
+          grep -q 'vga=ask' "$cfg" || { echo "no vga=ask entry"; exit 1; }
+          echo "===== menu checks passed"
+
+      - name: Boot it and photograph the menu and the probe
+        if: ${{ inputs.boot_test }}
+        env:
+          MODE: fast
+          SAMPLES: '24'
+          INTERVAL: '15'
+          MEM: '1024'
+          MENU_HOLD: '60'
+          ENTRY: 'probe'
+        run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
+
+      - name: What the boot produced
+        if: always()
+        run: |
+          ls -l vm/ || true
+          echo "===== interrogation"
+          tail -40 vm/interrogation.txt || true
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          # A pre-release, always: nothing in this image is proven on the real
+          # machine, and the notes say so in the first paragraph.
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          files=(
+            out/android-x86-8.1-r6-sis330.iso
+            out/android-x86-8.1-r6-sis330.iso.sha256
+            out/build-info.txt
+          )
+          for f in vm/*.png vm/interrogation.txt; do
+            [ -f "$f" ] && files+=("$f")
+          done
+          gh release create "$TAG" "${files[@]}" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Android-x86 8.1-r6 for SiS 330 - $TAG (test image: probe + VESA mode list)" \
+            --notes-file docs/RELEASE-NOTES.md
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | .name + "  " + (.size|tostring))'
