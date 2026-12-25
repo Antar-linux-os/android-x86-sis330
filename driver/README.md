@@ -55,12 +55,32 @@ never actually ran. That is a real defect and it is not the reason the boot
 fails: there is no `/dev/dri` on this machine at all, so the only fd any module
 could hand over is -1.
 
+**Then the same image with mesa removed** (`-swgl`, the variant build): SurfaceFlinger
+starts, Android reports boot complete, and the desktop draws. That SurfaceFlinger
+is the process that loaded this module is an observation, not an inference - the
+kernel's own audit log says so, 29 entries in `dmesg` on one boot, beginning:
+
+```
+type=1400 audit(...:226): avc: denied { read } for pid=1130 comm="surfaceflinger"
+  name="gralloc.sis330.so" ... permissive=1
+type=1400 audit(...:227): avc: denied { open } for pid=1130 comm="surfaceflinger"
+  path="/system/lib/hw/gralloc.sis330.so" ...
+```
+
+and the guest test run on the same configuration is green end to end: module
+resolves, `gpu0` opens, alloc/lock/write/unlock/free, `fb0` opens advertising
+RGBA_8888 over a 16 bpp node, an 8x8 HW_FB buffer allocates, `post()` returns 0
+and the framebuffer's checksum changes.
+
 **Conclusion:** on an image whose EGL is mesa and whose machine has no DRM node,
 a gralloc that is not the stock one cannot carry the compositor. This is not
 something the module can fix from the inside; it needs either a real DRM node or
 an EGL stack that does not go through mesa. The module therefore ships present
 but not selected, and the engine work waits for a machine where EGL can
 initialize - which is the same machine the probe photo is meant to identify.
+The `-swgl` variant is the only configuration measured to boot with the module
+selected, and it is built only on purpose (`SIS330_NO_MESA=1`), never as the
+normal image.
 
 ## What this is and is not
 
