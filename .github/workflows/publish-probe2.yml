@@ -19,6 +19,14 @@ on:
         description: 'boot the finished image and photograph the menu and the probe report'
         type: boolean
         default: true
+      menu_hold:
+        description: 'tenths of a second to hold the boot menu (must exceed the first screenshot interval)'
+        type: string
+        default: '250'
+      interval:
+        description: 'seconds between screenshots'
+        type: string
+        default: '15'
 
 permissions:
   contents: write
@@ -69,9 +77,9 @@ jobs:
         env:
           MODE: fast
           SAMPLES: '24'
-          INTERVAL: '15'
+          INTERVAL: ${{ inputs.interval }}
           MEM: '1024'
-          MENU_HOLD: '60'
+          MENU_HOLD: ${{ inputs.menu_hold }}
           ENTRY: 'probe'
         run: ./scripts/test-vm.sh out/android-x86-8.1-r6-sis330.iso vm
 
